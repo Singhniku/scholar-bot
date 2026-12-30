@@ -78,8 +78,8 @@ SCHOLARBOT_DEMO=1 streamlit run app.py
 ### Deploying on Streamlit Community Cloud
 
 1. Go to [share.streamlit.io](https://share.streamlit.io), sign in with GitHub and choose **Create app**.
-2. Pick this repository, branch `main`, main file `app.py`.
-3. Under **Advanced settings** choose Python 3.12 and put `demo = true` in **Secrets**.
+2. Pick this repository, branch `main`, main file `streamlit_app.py`. That file always turns demo mode on, so no secret is needed.
+3. Under **Advanced settings** choose Python 3.12.
 4. Deploy. `packages.txt` installs Tesseract, Poppler and Cairo; `requirements.txt` installs the Python packages.
 
 ---
