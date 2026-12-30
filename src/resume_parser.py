@@ -3,6 +3,8 @@ import logging
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+# pdfminer's debug log repeats the whole document; keep resume text out of logs.
+logging.getLogger("pdfminer").setLevel(logging.WARNING)
 
 
 class ResumeParseError(RuntimeError):
