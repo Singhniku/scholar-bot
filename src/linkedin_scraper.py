@@ -26,7 +26,7 @@ _HEADERS = {
     ),
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
+    "Accept-Encoding": "gzip, deflate",
     "Connection": "keep-alive",
 }
 
@@ -47,6 +47,7 @@ class LinkedInScraper:
         self.session = requests.Session()
         self.session.headers.update(_HEADERS)
         self.delay_range = delay_range
+        self.last_error = ""
         self._init_session()
 
     def _init_session(self):
@@ -135,6 +136,7 @@ class LinkedInScraper:
             resp.raise_for_status()
         except requests.RequestException as e:
             logger.error(f"Request failed: {e}")
+            self.last_error = f"{type(e).__name__}"
             return []
 
         soup = BeautifulSoup(resp.text, "lxml")

@@ -120,19 +120,33 @@ def fetch_jobs(
 
     When job_title is set, it is the primary query (in quotes for phrase
     match on LinkedIn). Skill keywords are used only as a fallback when
-    no title is provided.
+    no title is provided; they are never passed off as a title, which would
+    be quoted into one phrase that matches nothing.
     """
+    job_title = (job_title or "").strip()
     if sources and len(sources) > 1:
         from .scrapers.multi import scrape_all
         return scrape_all(
             job_title=job_title, location=location,
             num_jobs_per_source=max(8, num_jobs // max(len(sources), 1)),
             days=days, sources=sources,
+            fallback_keywords=fallback_keywords,
+        )
+
+    source = sources[0] if sources else "LinkedIn"
+    if source != "LinkedIn":
+        from .scrapers.multi import scrape_all
+        return scrape_all(
+            job_title=job_title, location=location,
+            num_jobs_per_source=num_jobs, days=days, sources=[source],
+            fallback_keywords=fallback_keywords,
         )
 
     # Single-source path (LinkedIn default)
     from .linkedin_scraper import LinkedInScraper
     keywords = [job_title] if job_title else (fallback_keywords or [])
+    if not keywords:
+        return []
     jobs = LinkedInScraper().search_jobs(
         keywords=keywords, location=location, num_jobs=num_jobs,
         days=days, job_title=job_title or None,

@@ -10,6 +10,8 @@ import os
 import time
 from typing import Optional
 
+from .keys import clean_key
+
 logger = logging.getLogger(__name__)
 
 # Default models per provider
@@ -23,7 +25,9 @@ class AIClient:
     def __init__(self, provider: str, api_key: str, model: Optional[str] = None):
         self.provider = provider.lower().strip()
         self.api_key  = api_key
-        self.model    = model or _DEFAULTS.get(self.provider, "")
+        env_model = os.getenv(
+            "GEMINI_MODEL" if self.provider == "gemini" else "ANTHROPIC_MODEL", "").strip()
+        self.model    = model or env_model or _DEFAULTS.get(self.provider, "")
 
         if self.provider == "gemini":
             self._init_gemini()
@@ -37,9 +41,9 @@ class AIClient:
     def from_env(cls) -> "AIClient":
         provider = os.getenv("AI_PROVIDER", "gemini").lower()
         if provider == "gemini":
-            key = os.getenv("GOOGLE_API_KEY", "")
+            key = clean_key(os.getenv("GOOGLE_API_KEY"))
         else:
-            key = os.getenv("ANTHROPIC_API_KEY", "")
+            key = clean_key(os.getenv("ANTHROPIC_API_KEY"))
         if not key:
             raise RuntimeError(
                 f"No API key found for provider '{provider}'. "

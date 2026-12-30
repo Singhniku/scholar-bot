@@ -1,9 +1,22 @@
+import io
 import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape
 
 logger = logging.getLogger(__name__)
+
+
+def _escaped(value: Any) -> Any:
+    """reportlab paragraphs read markup, so escape resume text."""
+    if isinstance(value, str):
+        return escape(value)
+    if isinstance(value, list):
+        return [_escaped(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _escaped(v) for k, v in value.items()}
+    return value
 
 
 class ResumeGenerator:
@@ -15,7 +28,14 @@ class ResumeGenerator:
     _ACCENT = (0.12, 0.29, 0.53)  # RGB 0-1 scale — dark blue
     _BLACK = (0.1, 0.1, 0.1)
 
-    def generate_pdf(self, resume_data: dict[str, Any], output_path: str) -> str:
+    def pdf_bytes(self, resume_data: dict[str, Any]) -> bytes:
+        """The PDF built entirely in memory."""
+        buffer = io.BytesIO()
+        self.generate_pdf(resume_data, buffer)
+        return buffer.getvalue()
+
+    def generate_pdf(self, resume_data: dict[str, Any], output_path) -> str:
+        """output_path may be a file path or a binary buffer."""
         try:
             from reportlab.lib.pagesizes import letter
             from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -27,7 +47,9 @@ class ResumeGenerator:
         except ImportError:
             raise ImportError("reportlab is required: pip install reportlab")
 
-        Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(output_path, (str, Path)):
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        resume_data = _escaped(resume_data)
 
         doc = SimpleDocTemplate(
             output_path,
@@ -175,7 +197,7 @@ class ResumeGenerator:
                 story.append(Paragraph(f"• {cert}", bullet_style))
 
         doc.build(story)
-        logger.info(f"PDF resume saved: {output_path}")
+        logger.info("PDF resume generated")
         return output_path
 
     def _add_skills_section(self, story, resume_data, section_style, body_style, accent):
@@ -206,6 +228,11 @@ class ResumeGenerator:
 
     def generate_markdown(self, resume_data: dict[str, Any], output_path: str) -> str:
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(output_path).write_text(self.markdown_text(resume_data), encoding="utf-8")
+        logger.info("Markdown resume saved")
+        return output_path
+
+    def markdown_text(self, resume_data: dict[str, Any]) -> str:
         lines = []
 
         lines.append(f"# {resume_data.get('name', '')}")
@@ -268,17 +295,14 @@ class ResumeGenerator:
                 lines.append(f"- {cert}")
             lines.append("")
 
-        content = "\n".join(lines)
-        Path(output_path).write_text(content, encoding="utf-8")
-        logger.info(f"Markdown resume saved: {output_path}")
-        return output_path
+        return "\n".join(lines)
 
     def generate_job_report(
         self, jobs_ranked: list[dict[str, Any]], output_path: str
     ) -> str:
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
         lines = [
-            f"# Job Opportunities Report",
+            "# Job Opportunities Report",
             f"*Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}*",
             f"*Total jobs found: {len(jobs_ranked)}*",
             "",

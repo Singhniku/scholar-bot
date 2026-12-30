@@ -26,8 +26,13 @@ class MultiPortalScraper:
 
     def search_jobs(self, *, job_title: str, location: str = "",
                      num_jobs_per_source: int = 15, days: int = 30,
+                     fallback_keywords: Optional[list[str]] = None,
                      **kw) -> list[dict[str, Any]]:
-        if not job_title:
+        # With no title, LinkedIn takes the skills as separate keywords and the
+        # other portals get the top three as a plain query.
+        keywords = [k for k in (fallback_keywords or []) if k.strip()]
+        query = job_title or " ".join(keywords[:3])
+        if not query:
             return []
 
         # Build callable scrapers for each requested source
@@ -36,26 +41,26 @@ class MultiPortalScraper:
         def _linkedin():
             scraper = LinkedInScraper(delay_range=self.delay_range)
             return scraper.search_jobs(
-                keywords=[job_title],
+                keywords=[job_title] if job_title else keywords,
                 location=location or "United States",
                 num_jobs=num_jobs_per_source,
                 days=days,
-                job_title=job_title,
+                job_title=job_title or None,
             )
 
         def _indeed():
             return IndeedScraper(delay_range=self.delay_range).search_jobs(
-                job_title=job_title, location=location,
+                job_title=query, location=location,
                 num_jobs=num_jobs_per_source, days=days)
 
         def _glassdoor():
             return GlassdoorScraper(delay_range=self.delay_range).search_jobs(
-                job_title=job_title, location=location,
+                job_title=query, location=location,
                 num_jobs=num_jobs_per_source, days=days)
 
         def _instahyre():
             return InstahyreScraper(delay_range=self.delay_range).search_jobs(
-                job_title=job_title, location=location,
+                job_title=query, location=location,
                 num_jobs=num_jobs_per_source, days=days)
 
         runners = {
@@ -101,9 +106,11 @@ def _dedupe(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def scrape_all(*, job_title: str, location: str = "",
                 num_jobs_per_source: int = 15, days: int = 30,
                 sources: Optional[list[str]] = None,
+                fallback_keywords: Optional[list[str]] = None,
                 ) -> list[dict[str, Any]]:
     """One-call helper used by the pipeline."""
     return MultiPortalScraper(sources=sources).search_jobs(
         job_title=job_title, location=location,
         num_jobs_per_source=num_jobs_per_source, days=days,
+        fallback_keywords=fallback_keywords,
     )
