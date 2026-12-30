@@ -31,7 +31,7 @@ DEMO = demo.is_demo()
 
 st.markdown("""
 <style>
-.main-header{font-size:2.4rem;font-weight:700;color:#1e3a5f;margin-bottom:0.1rem}
+.main-header{font-size:2.4rem;font-weight:700;color:#3b7dc4;margin-bottom:0.1rem}
 .sub-header{font-size:1rem;color:#666;margin-bottom:1.2rem}
 .job-card{border:1px solid #dce6f5;border-radius:12px;padding:1rem 1.2rem;
           margin-bottom:0.8rem;background:#fafcff;transition:border .2s}
@@ -44,7 +44,7 @@ st.markdown("""
 .badge-red   {background:#f8d7da;color:#721c24}
 .badge-grey  {background:#e9ecef;color:#495057}
 .warn-box{background:#fff8e1;border-left:4px solid #ffc107;
-          border-radius:6px;padding:0.7rem 1rem;margin-bottom:1rem;font-size:.9rem}
+          border-radius:6px;padding:0.7rem 1rem;margin-bottom:1rem;font-size:.9rem;color:#5c4400}
 </style>
 """, unsafe_allow_html=True)
 
@@ -898,7 +898,7 @@ with tab_upload:
     run_sample = DEMO and st.button("📎 Try the sample resume (fictional)",
                                     width="stretch")
 
-    if not uploaded and not st.session_state.resume_data:
+    if not uploaded and not run_sample and not st.session_state.resume_data:
         st.info("Upload a resume file above to get started.")
 
     if run_sample or ((run_full or run_analysis) and uploaded):
