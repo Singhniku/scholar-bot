@@ -1,8 +1,10 @@
 # 🎓 Scholar-Bot
 
+[![CI](https://github.com/Singhniku/scholar-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/Singhniku/scholar-bot/actions/workflows/ci.yml)
+
 > **AI-powered resume optimizer, LinkedIn job matcher, and auto-apply agent.**
 >
-> Upload your resume → AI extracts your skills → scrapes LinkedIn for matching jobs → rewrites your resume for each job's ATS → pre-fills every Easy Apply form → you proof-read → one click submits.
+> Upload your resume → it extracts your skills → finds and ranks matching jobs → rewrites your resume for each job's ATS (with an AI key) → pre-fills Easy Apply forms → you check each one and approve before anything is sent.
 
 ---
 
@@ -17,11 +19,11 @@ cd scholar-bot
 The `setup.sh` script:
 - Creates a Python virtual environment (`.venv`)
 - Installs all dependencies
-- Offers to install Tesseract OCR (macOS via Homebrew)
+- Offers to install Tesseract OCR (macOS via Homebrew) and warns if Poppler or Cairo is missing
 - Creates `.env` from `.env.example`
 - Prepares `output/` and `uploads/` folders
 
-Then add your free Gemini API key to `.env` and start the app:
+Then start the app (add a free Gemini API key to `.env` first if you want the AI features):
 
 ```bash
 source .venv/bin/activate
@@ -42,8 +44,43 @@ Open **http://localhost:8501** — done.
 | 📄 **Upload Resume** | Parse PDF/JPG/PNG/SVG → extract skills → run ATS audit |
 | 💼 **Job Matches** | Browse LinkedIn jobs ranked by match score + recency |
 | ✏️ **Optimised Resumes** | Download ATS-tailored PDF / Markdown per job |
-| 🚀 **Auto Apply** | Bot fills LinkedIn Easy Apply → you review → submit |
+| 🚀 **Auto Apply** | Bot fills LinkedIn Easy Apply → you review → approve or skip |
 | 📊 **Report** | Full ranked table, score chart, CSV export |
+
+---
+
+## 🔒 Your details and privacy
+
+Open **👤 Your details** on the Upload tab to type your name, email, phone, city, country, LinkedIn URL and, if you use auto-apply, your work-authorisation and self-identification answers.
+
+- They stay in the browser session's memory. The web app writes none of them to disk and logs none of them. Nothing is pre-filled from this repository.
+- Uploaded resumes are read from memory. OCR tools (Tesseract, Poppler) make short-lived temporary files and delete them. During an auto-apply run, the PDF to upload exists in a temporary folder until the run ends.
+- Downloads (PDF, Markdown) are built in memory.
+- With an AI key, your resume text is sent to Google or Anthropic to extract skills and rewrite it. Without a key nothing is sent to an AI service.
+- The command line (`main.py`) is different: it writes the files you ask for into `output/`.
+
+---
+
+## 🧪 Demo mode
+
+For a public deployment. Set `SCHOLARBOT_DEMO=1` (or `demo = true` in Streamlit secrets):
+
+```bash
+SCHOLARBOT_DEMO=1 streamlit run app.py
+```
+
+- **Try the sample resume** loads a fictional resume (`demo/sample_resume.pdf`, built by `scripts/build_sample_resume.py`).
+- Jobs come from `demo/sample_jobs.json`, a list of fictional postings. No job site is contacted.
+- Auto-apply is off.
+- Resume scoring and matching need no API key. Visitors can upload their own resume and paste their own Gemini key (kept for the session only).
+- Server-side API keys are ignored, so an owner's key can't leak to visitors.
+
+### Deploying on Streamlit Community Cloud
+
+1. Go to [share.streamlit.io](https://share.streamlit.io), sign in with GitHub and choose **Create app**.
+2. Pick this repository, branch `main`, main file `app.py`.
+3. Under **Advanced settings** choose Python 3.12 and put `demo = true` in **Secrets**.
+4. Deploy. `packages.txt` installs Tesseract, Poppler and Cairo; `requirements.txt` installs the Python packages.
 
 ---
 
@@ -70,13 +107,13 @@ Open **http://localhost:8501** — done.
 
 - **Multi-format resume parsing** — PDF (native + OCR fallback), JPG, JPEG, PNG, SVG
 - **Dual AI provider** — Google Gemini (free, default) or Anthropic Claude (paid)
-- **Keyword-only fallback mode** — fully usable when AI quota is exhausted
-- **LinkedIn job scraping** — searches public LinkedIn Jobs without an account
+- **Keyword-only mode** — analysis, ATS score and matching work without any API key; rewriting a resume needs a key
+- **Job search** — LinkedIn and Instahyre without an account (Indeed and Glassdoor are included but usually blocked)
 - **Job-title search + match-% filter** — only shows jobs ≥ your chosen threshold
 - **ATS audit** — 7-rule keyword score + AI-powered bullet rewrites and gap analysis
 - **Resume optimisation** — bullets rewritten to mirror each job's exact keywords (no fabrication)
 - **Before/after ATS score** — see exactly how much the optimisation improved your score
-- **Auto Apply with human gate** — Selenium fills every form, pauses for your approval, only submits on click
+- **Auto Apply with a human gate** — Selenium fills the form, pauses, and submits only when you press Approve
 - **PDF + Markdown output** — single-column ATS-safe formatting, no images, no tables
 
 ---
@@ -87,9 +124,11 @@ Open **http://localhost:8501** — done.
 |-------------|---------|--------------|
 | Python | 3.10+ | Everything |
 | Google Chrome | Recent | Auto Apply only |
-| Tesseract OCR | 4.x+ | Image / SVG resume parsing only — PDFs work without it |
+| Tesseract OCR | 4.x+ | Image, SVG and scanned-PDF resumes |
+| Poppler | recent | Scanned PDFs (no text layer) |
+| Cairo | recent | SVG resumes |
 
-`./setup.sh` checks all of these and offers to install Tesseract on macOS.
+`./setup.sh` offers to install Tesseract on macOS and warns about Poppler and Cairo.
 
 ### API keys
 
@@ -100,7 +139,7 @@ Set in `.env`:
 
 ```dotenv
 AI_PROVIDER=gemini                    # or "anthropic"
-GOOGLE_API_KEY=AIza...                # required for AI mode
+GOOGLE_API_KEY=                       # needed for AI mode
 ANTHROPIC_API_KEY=                    # only if AI_PROVIDER=anthropic
 
 # Optional — only needed for Auto Apply
@@ -108,7 +147,16 @@ LINKEDIN_EMAIL=you@example.com
 LINKEDIN_PASSWORD=yourpassword
 ```
 
-> Without an AI key the app still works in **keyword mode** — jobs are still fetched, scored, and you can download a basic optimised resume.
+> Without an AI key the app works in **keyword mode**: skill extraction, ATS score, job search and matching. Optimised resumes need a key.
+
+### Command line
+
+```bash
+python main.py --resume resume.pdf --no-linkedin          # analysis only, no network
+python main.py --resume resume.pdf --location "Austin, TX" # search and rank; rewrites need a key
+```
+
+Exit codes: `0` ok, `1` unreadable resume, `2` missing or unsupported file, `3` network or API unreachable.
 
 ---
 
@@ -120,18 +168,18 @@ cd scholar-bot
 python3 -m venv .venv
 source .venv/bin/activate                 # Linux/macOS
 # .venv\Scripts\Activate.ps1              # Windows PowerShell
-pip install -r requirements.txt
+pip install -r requirements.txt            # add -c constraints.txt for the tested versions
 cp .env.example .env                       # then edit .env
 streamlit run app.py
 ```
 
-Tesseract by platform:
+System packages by platform:
 
 ```bash
 # macOS
-brew install tesseract
+brew install tesseract poppler cairo
 # Ubuntu / Debian
-sudo apt install tesseract-ocr
+sudo apt install tesseract-ocr poppler-utils libcairo2
 # Windows: download installer from https://github.com/UB-Mannheim/tesseract/wiki
 ```
 
@@ -149,7 +197,7 @@ ResumeParser              ← pdfplumber / pytesseract / cairosvg
 SkillsExtractor           ← Gemini or Claude  (fallback: regex parser)
     │ structured JSON {skills, experience, education …}
     ▼
-LinkedInScraper           ← requests + BeautifulSoup
+Job scrapers              ← LinkedIn, Instahyre, Indeed, Glassdoor (requests + BeautifulSoup)
     │ job dicts {title, company, date, description, url}
     ▼
 score_match               ← keyword overlap + ATS keyword scoring
@@ -173,26 +221,38 @@ Human review (Streamlit)  ─→ Submit / Skip
 
 ```
 scholar-bot/
-├── app.py                    Streamlit web UI — 5 tabs, full pipeline
-├── main.py                   CLI entry point (alternative to UI)
-├── config.py                 Environment-based configuration
-├── setup.sh                  One-command setup script
-├── test_e2e.py               End-to-end test suite
-├── requirements.txt          All Python dependencies
+├── app.py                    Streamlit web UI — 5 tabs
+├── main.py                   CLI entry point
+├── setup.sh                  Setup script
+├── test_e2e.py               Opt-in live test (real job sites)
+├── conftest.py               Blocks network access during tests
+├── pyproject.toml            pytest and ruff settings
+├── requirements.txt          Python dependencies (constraints.txt: tested versions)
+├── packages.txt              System packages for Streamlit Community Cloud
 ├── .env.example              Config template — copy to .env
 │
 ├── src/
-│   ├── ai_client.py          Unified Gemini/Anthropic client
+│   ├── pipeline.py           parse → extract → fetch → match → filter → upgrade
 │   ├── resume_parser.py      PDF / image / SVG → text
-│   ├── skills_extractor.py   AI: structured skill extraction + scoring
 │   ├── fallback_extractor.py Regex-based extraction (no AI)
-│   ├── linkedin_scraper.py   LinkedIn public-jobs scraper
+│   ├── ai_client.py          Gemini / Anthropic client
+│   ├── skills_extractor.py   AI: structured extraction + scoring
 │   ├── ats_optimizer.py      AI: rewrite resume per job
 │   ├── resume_generator.py   reportlab PDF + Markdown
-│   └── auto_apply.py         Selenium Easy Apply bot
+│   ├── linkedin_scraper.py   LinkedIn public-jobs scraper
+│   ├── scrapers/             Indeed, Glassdoor, Instahyre, multi-portal merge
+│   ├── auto_apply.py         Selenium Easy Apply bot
+│   ├── form_answers.py       What may be filled into a form, and when to stop
+│   ├── approvals.py          Approve / Skip state shared with the UI
+│   ├── apply_panel.py        Approval screen
+│   ├── user_details.py       Details typed in the UI
+│   ├── keys.py               API-key checks
+│   └── demo.py               Demo mode
 │
-├── skills/                   Reusable test fixtures + 50+ unit tests
-└── output/  uploads/         Generated files (gitignored)
+├── demo/                     Fictional sample resume and job postings
+├── skills/                   Offline test suite
+├── scripts/                  Sample resume, screenshots and slide builders
+└── docs/                     Screenshots and slide deck
 ```
 
 ---
@@ -201,37 +261,49 @@ scholar-bot/
 
 ```bash
 source .venv/bin/activate
-
-# Full unit test suite (mocked AI — no network, no API key needed)
-pytest skills/ -v
-
-# End-to-end live test (uses your real API key + LinkedIn)
-python test_e2e.py
+pytest                         # 126 offline tests; network access is blocked
+ruff check .                   # pip install ruff
 ```
 
-`test_e2e.py` runs all 9 scenarios: fallback extraction, AI extraction, ATS audit, LinkedIn search (with/without title), scoring, PDF generation, AI optimisation, edge cases.
+There is also a live script that **hits real job sites; you are responsible for their terms**. It never runs as part of `pytest`:
+
+```bash
+SCHOLARBOT_LIVE=1 python test_e2e.py
+```
 
 ---
 
 ## 🤖 Auto-Apply Flow
 
 ```
-User clicks "Start Auto Apply"
+You press "Start Auto Apply"
         │
         ▼
-Background thread fills each Easy Apply form
+A background thread fills the Easy Apply form
+        │
+        ├── a question it may not answer ──► "Needs you": nothing is sent,
+        │                                    you finish that application yourself
+        ▼
+It pauses and shows a screenshot of the form
         │
         ▼
-Bot pauses, takes a screenshot, shows it in UI
-        │
-        ▼
-User reviews → clicks ✅ Submit  or  ⏭ Skip
-        │
-        ▼
-Bot submits / dismisses, moves to next job
+You press ✅ Approve and submit, or ⏭ Skip   (no answer in 5 minutes = skip)
 ```
 
-The bot **never submits without your explicit approval** — `threading.Event` blocks until you click.
+**Nothing is submitted without your Approve.**
+
+How questions are answered:
+
+| Question | Answer comes from |
+|---|---|
+| Work authorisation, sponsorship, citizenship, clearance, disability, veteran, gender, race/ethnicity | Only your settings under **Your details** |
+| Other legal or personal questions (age, salary, convictions, …) | Never answered |
+| Name, email, phone, city, LinkedIn | Your details, else the resume |
+| Current company and title | Latest role in the resume |
+| Years of experience | Total from the resume; for a skill, only the roles that mention it |
+| Anything else, including open-ended questions | Left blank for you |
+
+Automating LinkedIn is against its terms of service and can get an account restricted. Use auto-apply at your own risk.
 
 ---
 
@@ -274,6 +346,7 @@ The before/after ATS score (shown in the Optimised Resumes section) is computed 
 
 ## ⚠️ Limitations
 
+- **Cautious form filling** — many forms have a question only you can answer, so expect "Needs you" often. The form logic is tested with a fake browser, not against live LinkedIn pages.
 - **LinkedIn rate limiting** — too many requests in a short window returns empty results. Wait 5–10 min.
 - **Easy Apply only** — Auto Apply works on jobs with LinkedIn's "Easy Apply" button. External application sites are skipped.
 - **CAPTCHA / 2FA** — if LinkedIn challenges you, run with `headless=False` and solve manually.
@@ -284,7 +357,7 @@ The before/after ATS score (shown in the Optimised Resumes section) is computed 
 
 ## 🗺️ Roadmap
 
-- [ ] Indeed / Glassdoor / Naukri scraping
+- [ ] Working Indeed / Glassdoor search (the scrapers exist but Cloudflare blocks them), and Naukri
 - [ ] AI-generated cover letter per job
 - [ ] Application tracking dashboard
 - [ ] `.docx` resume input
