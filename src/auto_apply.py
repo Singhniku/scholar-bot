@@ -24,6 +24,8 @@ from .form_answers import Field, clean_label, decide
 from .user_details import UserDetails
 
 logger = logging.getLogger(__name__)
+# Selenium's debug log records request bodies, i.e. the password and typed values.
+logging.getLogger("selenium").setLevel(logging.WARNING)
 
 # -─ Selenium imports (lazy so the rest of the app works without a browser) ───
 try:

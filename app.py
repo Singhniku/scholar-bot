@@ -183,7 +183,7 @@ Resume text (first 3000 chars):
         base["summary_suggestion"] = ai_result.get("summary_suggestion", "")
         base["mode"]            = "ai"
     except Exception as e:
-        logger.warning(f"AI ATS audit failed, using keyword score: {e}")
+        logger.warning(f"AI ATS audit failed, using keyword score: {type(e).__name__}")
 
     return base
 
