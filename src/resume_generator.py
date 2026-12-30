@@ -158,7 +158,7 @@ class ResumeGenerator:
                 )
                 story.append(Paragraph(exp.get("duration", ""), sub_style))
                 for ach in exp.get("achievements", []):
-                    story.append(Paragraph(f"• {ach}", bullet_style))
+                    story.append(Paragraph(f"– {ach}", bullet_style))
                 story.append(Spacer(1, 4))
 
         # Projects
@@ -172,7 +172,7 @@ class ResumeGenerator:
                     Paragraph(f"<b>{title}</b>  <font size='8'>[{techs}]</font>", body_style)
                 )
                 if proj.get("description"):
-                    story.append(Paragraph(f"• {proj['description']}", bullet_style))
+                    story.append(Paragraph(f"– {proj['description']}", bullet_style))
                 story.append(Spacer(1, 3))
 
         # Education
@@ -192,7 +192,7 @@ class ResumeGenerator:
             story.append(Paragraph("CERTIFICATIONS", section_style))
             story.append(HRFlowable(width="100%", thickness=0.5, color=accent))
             for cert in resume_data["certifications"]:
-                story.append(Paragraph(f"• {cert}", bullet_style))
+                story.append(Paragraph(f"– {cert}", bullet_style))
 
         doc.build(story)
         logger.info("PDF resume generated")

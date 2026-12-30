@@ -68,7 +68,7 @@ def test_generated_pdf_reads_back_with_bullets():
                         "duration": "2021 - 2024", "achievements": ["Built APIs"]}],
     })
     text = ResumeParser().parse_bytes(data, ".pdf")
-    assert "• Built APIs" in text and "cid:" not in text and "<platform>" in text
+    assert "– Built APIs" in text and "cid:" not in text and "<platform>" in text
 
 
 def test_scanned_pdf_failure_is_reported(monkeypatch):

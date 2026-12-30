@@ -43,6 +43,23 @@ class TestGeneratePDFPositive:
             if os.path.exists(path):
                 os.unlink(path)
 
+    def test_pdf_text_reads_back_cleanly(self, generator):
+        """Hiring software reads the PDF as text: every bullet must come out as a
+        real character, not as an unmapped glyph code like "(cid:127)"."""
+        pytest.importorskip("reportlab")
+        pdfplumber = pytest.importorskip("pdfplumber")
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
+            path = tmp.name
+        try:
+            generator.generate_pdf(RESUME_POSITIVE, path)
+            with pdfplumber.open(path) as doc:
+                text = "\n".join(page.extract_text() or "" for page in doc.pages)
+            assert "(cid:" not in text
+            assert "– " in text
+        finally:
+            if os.path.exists(path):
+                os.unlink(path)
+
 
 class TestGenerateMarkdownPositive:
     def test_markdown_file_created(self, generator):
