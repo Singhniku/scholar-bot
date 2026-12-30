@@ -10,11 +10,16 @@ import argparse
 import json
 import logging
 import os
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+from src import pipeline
+from src.keys import clean_key
+from src.resume_parser import ResumeParseError, ResumeParser
 
 load_dotenv()
 
@@ -61,46 +66,57 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main():
-    args = build_parser().parse_args()
+def main(argv=None) -> int:
+    """Exit codes: 0 ok, 1 unreadable resume or other failure, 2 bad input,
+    3 network or API unreachable."""
+    args = build_parser().parse_args(argv)
+
+    resume_path = Path(args.resume)
+    if not resume_path.is_file():
+        logger.error(f"Resume file not found: {resume_path}")
+        return 2
+    if resume_path.suffix.lower() not in ResumeParser.SUPPORTED:
+        logger.error(f"Unsupported file type. Use one of: {', '.join(sorted(ResumeParser.SUPPORTED))}")
+        return 2
 
     provider = os.getenv("AI_PROVIDER", "gemini").lower()
-    api_key  = os.getenv("GOOGLE_API_KEY", "") if provider == "gemini" \
-               else os.getenv("ANTHROPIC_API_KEY", "")
-    if not api_key:
-        key_var = "GOOGLE_API_KEY" if provider == "gemini" else "ANTHROPIC_API_KEY"
-        logger.error(
-            f"{key_var} is not set. Copy .env.example → .env and add your key.\n"
-            "Free Google Gemini key: https://aistudio.google.com"
-        )
-        sys.exit(1)
-
-    resume_path = args.resume
-    output_dir = Path(args.output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    key_var = "GOOGLE_API_KEY" if provider == "gemini" else "ANTHROPIC_API_KEY"
+    api_key = clean_key(os.getenv(key_var))
 
     # ── 1. Parse resume ──────────────────────────────────────────────────────
-    logger.info(f"Step 1/5 — Parsing resume: {resume_path}")
-    from src.resume_parser import ResumeParser
-    parser = ResumeParser()
-    resume_text = parser.parse(resume_path)
+    logger.info("Step 1/5 — Parsing resume")
+    try:
+        resume_text = ResumeParser().parse(str(resume_path))
+    except ResumeParseError as e:
+        logger.error(str(e))
+        return 1
+    except Exception as e:
+        logger.error(f"Could not read the resume ({type(e).__name__}). Is the file damaged?")
+        return 1
     if not resume_text.strip():
         logger.error("No text could be extracted from the resume. Check file quality.")
-        sys.exit(1)
-    logger.info(f"Extracted {len(resume_text)} characters from resume")
+        return 1
 
     # ── 2. Extract skills ────────────────────────────────────────────────────
-    from src.ai_client import AIClient
-    from src.skills_extractor import SkillsExtractor
-    ai = AIClient(provider=provider, api_key=api_key)
-    logger.info(f"Step 2/5 — Extracting skills with {ai.provider_label}...")
-    extractor = SkillsExtractor(client=ai)
-    resume_data = extractor.extract_from_resume(resume_text)
+    ai = None
+    if api_key:
+        try:
+            from src.ai_client import AIClient
+            ai = AIClient(provider=provider, api_key=api_key)
+        except Exception as e:
+            logger.warning(f"AI client unavailable ({type(e).__name__}); using keyword mode.")
+    else:
+        logger.warning(
+            f"{key_var} is not set: keyword mode (analysis and matching only). "
+            "Optimised resumes need a key; free at https://aistudio.google.com")
+
+    logger.info(f"Step 2/5 — Extracting skills ({ai.provider_label if ai else 'keywords'})")
+    resume_data = pipeline.extract_resume_skills(resume_text, ai_client=ai)
+    if not any(resume_data.get(k) for k in ("technical_skills", "tools", "frameworks")):
+        resume_data = pipeline.extract_resume_skills(resume_text)
 
     # LinkedIn profile URL is optional; when present it lands on the generated
-    # resume contact line and on the "LinkedIn URL" field of Easy Apply forms.
+    # resume contact line.
     linkedin_profile_url = os.getenv("LINKEDIN_PROFILE_URL", "").strip()
     if linkedin_profile_url:
         resume_data["linkedin_url"] = linkedin_profile_url
@@ -110,18 +126,21 @@ def main():
         + resume_data.get("tools", [])
         + resume_data.get("frameworks", [])
     )
-    logger.info(f"Found {len(skills)} skills: {', '.join(skills[:12])}...")
+    logger.info(f"Found {len(skills)} skills")
 
     if args.no_linkedin:
         _print_resume_summary(resume_data)
         logger.info("Skipping LinkedIn (--no-linkedin). Done.")
-        return
+        return 0
 
     # ── 3. Scrape LinkedIn ───────────────────────────────────────────────────
     logger.info(
         f"Step 3/5 — Searching LinkedIn for matching jobs "
         f"(location: {args.location}, days: {args.days}, max: {args.jobs})..."
     )
+    if not skills:
+        logger.error("No skills found in the resume, so there is nothing to search for.")
+        return 1
     from src.linkedin_scraper import LinkedInScraper
     scraper = LinkedInScraper()
     jobs = scraper.search_jobs(
@@ -130,32 +149,20 @@ def main():
         num_jobs=args.jobs,
         days=args.days,
     )
+    if not jobs and scraper.last_error:
+        logger.error(f"Could not reach LinkedIn ({scraper.last_error}). "
+                     "Check your connection and try again.")
+        return 3
     logger.info(f"Retrieved {len(jobs)} jobs from LinkedIn")
 
     if not jobs:
-        logger.warning(
-            "No jobs found. LinkedIn may be rate-limiting. "
-            "Try again later or use a VPN."
-        )
-        sys.exit(0)
+        logger.warning("No jobs found. LinkedIn may be rate-limiting; try again later.")
+        return 0
 
     # ── 4. Score & rank jobs ─────────────────────────────────────────────────
     logger.info("Step 4/5 — Scoring job matches against resume...")
-    ranked_jobs = []
-    for job in jobs:
-        jd = job.get("description", "")
-        if not jd:
-            continue
-        job_reqs = extractor.extract_from_job(jd, job.get("title", ""))
-        analysis = extractor.calculate_match_score(resume_data, job_reqs)
-        ranked_jobs.append(
-            {
-                "job": job,
-                "job_requirements": job_reqs,
-                "match_analysis": analysis,
-                "match_score": analysis.get("score", 0),
-            }
-        )
+    ranked_jobs = [s.to_dict() for s in
+                   pipeline.match_resume_to_jobs(resume_data, jobs, ai_client=ai)]
 
     # Sort: primary = posting date desc, secondary = match score desc
     ranked_jobs.sort(
@@ -166,48 +173,47 @@ def main():
         reverse=True,
     )
 
-    logger.info(
-        f"Top match: {ranked_jobs[0]['job']['title']} "
-        f"@ {ranked_jobs[0]['job']['company']} "
-        f"— {ranked_jobs[0]['match_score']:.1f}%"
-        if ranked_jobs else "No scored jobs"
-    )
-
     # ── 5. Optimize resume & generate output ─────────────────────────────────
-    logger.info(
-        f"Step 5/5 — Generating ATS-optimized resumes for top {args.optimize_top} jobs..."
-    )
-    from src.ats_optimizer import ATSOptimizer
     from src.resume_generator import ResumeGenerator
-
-    optimizer = ATSOptimizer(client=ai)
     generator = ResumeGenerator()
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    top_optimized = optimizer.bulk_optimize(
-        resume_data, ranked_jobs, top_n=args.optimize_top
-    )
+    exit_code, top_optimized = 0, []
+    if ai:
+        logger.info(f"Step 5/5 — Optimising resumes for the top {args.optimize_top} jobs...")
+        from src.ats_optimizer import ATSOptimizer
+        try:
+            top_optimized = ATSOptimizer(client=ai).bulk_optimize(
+                resume_data, ranked_jobs, top_n=args.optimize_top)
+        except Exception as e:
+            logger.error(f"The AI service could not be used ({type(e).__name__}); "
+                         "writing the job report without optimised resumes.")
+            exit_code = 3
+    else:
+        logger.info("Step 5/5 — Writing the job report (no API key, so no optimised resumes)")
 
-    # Re-attach linkedin_url — ATSOptimizer returns a fresh JSON that doesn't
-    # include fields outside its declared schema.
-    if linkedin_profile_url:
-        for item in top_optimized:
-            item["optimized_resume"]["linkedin_url"] = linkedin_profile_url
-
+    written = 0
     for i, item in enumerate(top_optimized, 1):
         job = item["job"]
         opt_resume = item["optimized_resume"]
-        company_slug = job.get("company", "company").replace(" ", "_")[:20]
-        title_slug = job.get("title", "role").replace(" ", "_")[:20]
-        prefix = f"{ts}_{i}_{title_slug}_{company_slug}"
+        if not opt_resume:
+            continue
+        # ATSOptimizer returns a fresh JSON without fields outside its schema.
+        if linkedin_profile_url:
+            opt_resume["linkedin_url"] = linkedin_profile_url
+        slug = "_".join(
+            re.sub(r"[^A-Za-z0-9]+", "_", job.get(k, "") or k)[:20]
+            for k in ("title", "company"))
+        prefix = f"{ts}_{i}_{slug}"
 
         pdf_path = generator.generate_pdf(opt_resume, str(output_dir / f"{prefix}.pdf"))
         md_path = generator.generate_markdown(opt_resume, str(output_dir / f"{prefix}.md"))
+        written += 1
         logger.info(f"  [{i}] {job['title']} @ {job['company']}")
         logger.info(f"       PDF  → {pdf_path}")
         logger.info(f"       MD   → {md_path}")
-
-        if opt_resume.get("optimization_notes"):
-            logger.info("       Changes: " + "; ".join(opt_resume["optimization_notes"][:3]))
 
     # Job report
     report_path = generator.generate_job_report(
@@ -258,8 +264,9 @@ def main():
     print(f"\nOutput directory: {output_dir.resolve()}")
     print(f"  • Job report:   {report_path}")
     print(f"  • Analysis JSON: {snapshot_path}")
-    print(f"  • Optimized resumes: {args.optimize_top} PDF+MD files")
+    print(f"  • Optimized resumes: {written} PDF+MD files")
     print("=" * 70)
+    return exit_code
 
 
 def _print_resume_summary(resume_data: dict):
@@ -278,4 +285,4 @@ def _print_resume_summary(resume_data: dict):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Scholar-Bot one-command setup — works on macOS and Linux.
-#   curl -fsSL https://raw.githubusercontent.com/Singhniku/scholar-bot/main/setup.sh | bash
-# OR after cloning:
+# Scholar-Bot setup for macOS and Linux. Run it from a clone of the repository:
 #   ./setup.sh
 
 set -e
@@ -17,6 +15,9 @@ say()  { echo -e "${BLUE}▶${NC} $1"; }
 ok()   { echo -e "${GREEN}✓${NC} $1"; }
 warn() { echo -e "${YELLOW}⚠${NC} $1"; }
 fail() { echo -e "${RED}✗${NC} $1"; exit 1; }
+
+cd "$(dirname "$0")"
+[ -f requirements.txt ] || fail "Run this from a clone of the scholar-bot repository."
 
 # ── Check Python ────────────────────────────────────────────────────────────
 say "Checking Python (need 3.10+)..."
@@ -71,12 +72,20 @@ else
     ok "Tesseract already installed"
 fi
 
+# ── Poppler and cairo (scanned PDFs and SVG resumes) ────────────────────────
+if ! command -v pdftoppm &>/dev/null; then
+    warn "Poppler not found — needed for scanned PDFs (brew install poppler / sudo apt install poppler-utils)"
+fi
+if [[ "$OSTYPE" == "darwin"* ]] && command -v brew &>/dev/null && ! brew list cairo &>/dev/null; then
+    warn "Cairo not found — needed for SVG resumes (brew install cairo)"
+fi
+
 # ── .env file ───────────────────────────────────────────────────────────────
 if [ ! -f ".env" ]; then
     if [ -f ".env.example" ]; then
         cp .env.example .env
         ok "Created .env from .env.example"
-        warn "Edit .env and add your GOOGLE_API_KEY (free at https://aistudio.google.com)"
+        warn "For AI features, add GOOGLE_API_KEY to .env (free at https://aistudio.google.com)"
     else
         warn ".env.example not found — you'll need to create .env manually"
     fi
@@ -95,7 +104,7 @@ echo -e "${GREEN}  Setup complete!${NC}"
 echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
 echo
 echo "  Next steps:"
-echo "    1.  Edit .env  →  add your GOOGLE_API_KEY (free, takes 30 sec)"
+echo "    1.  Optional: edit .env and add your GOOGLE_API_KEY (free)"
 echo "        Get a key:  https://aistudio.google.com/apikey"
 echo
 echo "    2.  Run the app:"
