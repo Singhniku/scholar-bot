@@ -38,11 +38,11 @@ class ResumeGenerator:
         """output_path may be a file path or a binary buffer."""
         try:
             from reportlab.lib.pagesizes import letter
-            from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+            from reportlab.lib.styles import ParagraphStyle
             from reportlab.lib.units import inch
             from reportlab.lib import colors
             from reportlab.platypus import (
-                SimpleDocTemplate, Paragraph, Spacer, HRFlowable, ListFlowable, ListItem
+                SimpleDocTemplate, Paragraph, Spacer, HRFlowable
             )
         except ImportError:
             raise ImportError("reportlab is required: pip install reportlab")
@@ -62,8 +62,6 @@ class ResumeGenerator:
 
         accent = colors.Color(*self._ACCENT)
         black = colors.Color(*self._BLACK)
-
-        styles = getSampleStyleSheet()
 
         name_style = ParagraphStyle(
             "Name",

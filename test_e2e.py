@@ -188,20 +188,14 @@ def main() -> int:
     case("overlap_no_double_count")(yrs == 5, f"got {yrs} (expected 5)")
 
     # Direct unit test on the helper
-    case("overlap_helper_direct")(
-        _calc_years_experience("Job A 2020 – 2024\nJob B 2022 – 2023") == 4,
-        f"got {_calc_years_experience('Job A 2020 – 2024\nJob B 2022 – 2023')}"
-    )
+    direct = _calc_years_experience("Job A 2020 – 2024\nJob B 2022 – 2023")
+    case("overlap_helper_direct")(direct == 4, f"got {direct}")
 
 
     # ════════════════════════════════════════════════════════════════════════════
     # 4. NORMALIZER TYPE COERCION (the _as_int bug fix)
     # ════════════════════════════════════════════════════════════════════════════
     header("4 · Resume normalizer type coercion")
-
-    # Inline-import to avoid streamlit's runtime dependency on a UI session
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("appmod", "app.py")
 
     # We can't import app.py directly (Streamlit init) — instead replicate _as_int
     def _as_int(v):
@@ -232,7 +226,6 @@ def main() -> int:
 
     # Inspect the actual scraper logic by checking the source — the fix should
     # produce a quoted phrase query when title is set and skip the skill mash-up.
-    import src.linkedin_scraper as scraper_mod
     source = Path("src/linkedin_scraper.py").read_text()
     case("linkedin_uses_quoted_title")(
         'f\'"{job_title.strip()}"\'' in source or 'f"\\"{job_title.strip()}\\""' in source,

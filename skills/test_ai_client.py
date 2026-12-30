@@ -46,14 +46,16 @@ class TestAIClientNegative:
 
     def test_gemini_missing_key_raises(self):
         from src.ai_client import AIClient
-        import os, unittest.mock as mock
+        import os
+        import unittest.mock as mock
         with mock.patch.dict(os.environ, {"AI_PROVIDER": "gemini", "GOOGLE_API_KEY": ""}):
             with pytest.raises(RuntimeError, match="No API key"):
                 AIClient.from_env()
 
     def test_anthropic_missing_key_raises(self):
         from src.ai_client import AIClient
-        import os, unittest.mock as mock
+        import os
+        import unittest.mock as mock
         with mock.patch.dict(os.environ, {"AI_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": ""}):
             with pytest.raises(RuntimeError, match="No API key"):
                 AIClient.from_env()

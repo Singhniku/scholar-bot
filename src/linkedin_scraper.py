@@ -4,7 +4,7 @@ import logging
 import re
 from datetime import datetime, timedelta
 from typing import Any, Optional
-from urllib.parse import urlencode, quote_plus
+from urllib.parse import urlencode
 
 import requests
 from bs4 import BeautifulSoup

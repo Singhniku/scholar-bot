@@ -9,7 +9,6 @@ deterministic JSON without hitting any real API — safe for CI/CD.
 """
 from __future__ import annotations
 import json
-from typing import Any
 
 
 # ─── Positive resume fixture ──────────────────────────────────────────────────

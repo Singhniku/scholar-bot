@@ -2,9 +2,8 @@
 from __future__ import annotations
 import json
 import logging
-import re
 from typing import Any
-from urllib.parse import urlencode, quote_plus
+from urllib.parse import urlencode
 
 from bs4 import BeautifulSoup
 from ._base import BaseJobScraper

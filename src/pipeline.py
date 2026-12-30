@@ -14,7 +14,7 @@ into, and it's also what test_e2e.py exercises. Keeping it isolated means
 the same logic can be reused from a CLI, a test, or a notebook.
 """
 from __future__ import annotations
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, asdict
 from typing import Any, Optional
 
 
