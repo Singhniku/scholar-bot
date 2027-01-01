@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/Singhniku/scholar-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/Singhniku/scholar-bot/actions/workflows/ci.yml)
 
-> **AI-powered resume optimizer, LinkedIn job matcher, and auto-apply agent.**
+> **An AI-powered resume optimizer, LinkedIn job matcher, and auto-apply agent.**
 >
-> Upload your resume → it extracts your skills → finds and ranks matching jobs → rewrites your resume for each job's ATS (with an AI key) → pre-fills Easy Apply forms → you check each one and approve before anything is sent.
+> Upload your resume, and Scholar-Bot extracts your skills, finds and ranks matching jobs, and rewrites your resume for each job's ATS (with an AI key). It then pre-fills Easy Apply forms, and you check and approve each one before anything is sent.
 
 ---
 
@@ -30,10 +30,10 @@ source .venv/bin/activate
 streamlit run app.py
 ```
 
-Open **http://localhost:8501** — done.
+Then open **http://localhost:8501**.
 
-> 🔑 **Get a free Gemini key** at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) — takes 30 seconds, no credit card.
-> The free tier handles ~1500 requests/day which is plenty for personal use.
+> 🔑 **Get a free Gemini key** at [aistudio.google.com/apikey](https://aistudio.google.com/apikey). It takes 30 seconds and needs no credit card.
+> The free tier handles about 1,500 requests a day, which is plenty for personal use.
 
 ---
 
@@ -41,29 +41,29 @@ Open **http://localhost:8501** — done.
 
 | Tab | What it does |
 |-----|-------------|
-| 📄 **Upload Resume** | Parse PDF/JPG/PNG/SVG → extract skills → run ATS audit |
-| 💼 **Job Matches** | Browse LinkedIn jobs ranked by match score + recency |
-| ✏️ **Optimised Resumes** | Download ATS-tailored PDF / Markdown per job |
-| 🚀 **Auto Apply** | Bot fills LinkedIn Easy Apply → you review → approve or skip |
-| 📊 **Report** | Full ranked table, score chart, CSV export |
+| 📄 **Upload Resume** | Parses a PDF, JPG, PNG or SVG, extracts the skills and runs an ATS audit |
+| 💼 **Job Matches** | Lists LinkedIn jobs ranked by match score and recency |
+| ✏️ **Optimised Resumes** | Lets you download an ATS-tailored PDF or Markdown file for each job |
+| 🚀 **Auto Apply** | Fills in LinkedIn Easy Apply forms, then waits for you to approve or skip each one |
+| 📊 **Report** | Shows the full ranked table and a score chart, with a CSV export |
 
 ---
 
 ## 🔒 Your details and privacy
 
-Open **👤 Your details** on the Upload tab to type your name, email, phone, city, country, LinkedIn URL and, if you use auto-apply, your work-authorisation and self-identification answers.
+Open **👤 Your details** on the Upload tab to type your name, email, phone, city, country, LinkedIn URL and, if you use auto-apply, your work-authorization and self-identification answers.
 
 - They stay in the browser session's memory. The web app writes none of them to disk and logs none of them. Nothing is pre-filled from this repository.
 - Uploaded resumes are read from memory. OCR tools (Tesseract, Poppler) make short-lived temporary files and delete them. During an auto-apply run, the PDF to upload exists in a temporary folder until the run ends.
 - Downloads (PDF, Markdown) are built in memory.
-- With an AI key, your resume text is sent to Google or Anthropic to extract skills and rewrite it. Without a key nothing is sent to an AI service.
+- With an AI key, your resume text is sent to Google or Anthropic to extract skills and rewrite it. Without a key, nothing is sent to an AI service.
 - The command line (`main.py`) is different: it writes the files you ask for into `output/`.
 
 ---
 
 ## 🧪 Demo mode
 
-For a public deployment. Set `SCHOLARBOT_DEMO=1` (or `demo = true` in Streamlit secrets):
+Demo mode is for a public deployment. To turn it on, set `SCHOLARBOT_DEMO=1` (or `demo = true` in Streamlit secrets):
 
 ```bash
 SCHOLARBOT_DEMO=1 streamlit run app.py
@@ -79,42 +79,42 @@ SCHOLARBOT_DEMO=1 streamlit run app.py
 
 1. Go to [share.streamlit.io](https://share.streamlit.io), sign in with GitHub and choose **Create app**.
 2. Pick this repository, branch `main`, main file `streamlit_app.py`. That file always turns demo mode on, so no secret is needed.
-3. Under **Advanced settings** choose Python 3.12.
+3. Under **Advanced settings**, choose Python 3.12.
 4. Deploy. `packages.txt` installs Tesseract, Poppler and Cairo; `requirements.txt` installs the Python packages.
 
 ---
 
 ## 📸 Screenshots
 
-### Upload Resume — drag & drop, configure search in sidebar
+### Upload Resume: drag and drop, with the search settings in the sidebar
 ![Upload Resume](docs/screenshots/01-upload-resume.png)
 
-### Job Matches — ranked LinkedIn jobs with match score, expandable description, optimise per-job
+### Job Matches: ranked LinkedIn jobs, each with a match score, a description and a button to optimize
 ![Job Matches](docs/screenshots/02-job-matches.png)
 
-### Optimised Resumes — full preview with before/after ATS score, PDF + Markdown download
+### Optimised Resumes: a full preview, the ATS score before and after, and PDF and Markdown downloads
 ![Optimised Resumes](docs/screenshots/03-optimized-resumes.png)
 
-### Auto Apply — Selenium fills the form, pauses, you approve before submit
+### Auto Apply: Selenium fills in the form and pauses, and you approve before it submits
 ![Auto Apply](docs/screenshots/04-auto-apply.png)
 
-### Report — ranked table, score chart, CSV export
+### Report: ranked table, score chart and CSV export
 ![Report](docs/screenshots/05-report.png)
 
 ---
 
 ## ✨ Features
 
-- **Multi-format resume parsing** — PDF (native + OCR fallback), JPG, JPEG, PNG, SVG
-- **Dual AI provider** — Google Gemini (free, default) or Anthropic Claude (paid)
-- **Keyword-only mode** — analysis, ATS score and matching work without any API key; rewriting a resume needs a key
-- **Job search** — LinkedIn and Instahyre without an account (Indeed and Glassdoor are included but usually blocked)
-- **Job-title search + match-% filter** — only shows jobs ≥ your chosen threshold
-- **ATS audit** — 7-rule keyword score + AI-powered bullet rewrites and gap analysis
-- **Resume optimisation** — bullets rewritten to mirror each job's exact keywords (no fabrication)
-- **Before/after ATS score** — see exactly how much the optimisation improved your score
-- **Auto Apply with a human gate** — Selenium fills the form, pauses, and submits only when you press Approve
-- **PDF + Markdown output** — single-column ATS-safe formatting, no images, no tables
+- **Multi-format resume parsing**: PDF (native + OCR fallback), JPG, JPEG, PNG, SVG
+- **Two AI providers**: Google Gemini (free, default) or Anthropic Claude (paid)
+- **Keyword-only mode**: analysis, ATS score and matching work without any API key; rewriting a resume needs a key
+- **Job search**: LinkedIn and Instahyre without an account (Indeed and Glassdoor are included but usually blocked)
+- **Job-title search and match filter**: shows only jobs at or above the match percentage you choose
+- **ATS audit**: 7-rule keyword score, with AI-powered bullet rewrites and gap analysis
+- **Resume optimization**: bullets rewritten to mirror each job's exact keywords (no fabrication)
+- **Before/after ATS score**: see exactly how much the optimization improved your score
+- **Auto Apply with a human gate**: Selenium fills in the form, pauses, and submits only when you press Approve
+- **PDF and Markdown output**: single-column, ATS-safe formatting, no images, no tables
 
 ---
 
@@ -132,8 +132,8 @@ SCHOLARBOT_DEMO=1 streamlit run app.py
 
 ### API keys
 
-- **Google Gemini** (recommended, free) — [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
-- **Anthropic Claude** (optional, paid) — [console.anthropic.com](https://console.anthropic.com)
+- **Google Gemini** (recommended, free): [aistudio.google.com/apikey](https://aistudio.google.com/apikey)
+- **Anthropic Claude** (optional, paid): [console.anthropic.com](https://console.anthropic.com)
 
 Set in `.env`:
 
@@ -147,7 +147,7 @@ LINKEDIN_EMAIL=you@example.com
 LINKEDIN_PASSWORD=yourpassword
 ```
 
-> Without an AI key the app works in **keyword mode**: skill extraction, ATS score, job search and matching. Optimised resumes need a key.
+> Without an AI key, the app works in **keyword mode**: skill extraction, ATS score, job search and matching. Optimized resumes need a key.
 
 ### Command line
 
@@ -261,11 +261,11 @@ scholar-bot/
 
 ```bash
 source .venv/bin/activate
-pytest                         # 126 offline tests; network access is blocked
+pytest                         # 128 offline tests; network access is blocked
 ruff check .                   # pip install ruff
 ```
 
-There is also a live script that **hits real job sites; you are responsible for their terms**. It never runs as part of `pytest`:
+There is also a live script that **hits real job sites; you are responsible for following their terms**. It never runs as part of `pytest`:
 
 ```bash
 SCHOLARBOT_LIVE=1 python test_e2e.py
@@ -296,9 +296,9 @@ How questions are answered:
 
 | Question | Answer comes from |
 |---|---|
-| Work authorisation, sponsorship, citizenship, clearance, disability, veteran, gender, race/ethnicity | Only your settings under **Your details** |
+| Work authorization, sponsorship, citizenship, clearance, disability, veteran, gender, race/ethnicity | Only your settings under **Your details** |
 | Other legal or personal questions (age, salary, convictions, …) | Never answered |
-| Name, email, phone, city, LinkedIn | Your details, else the resume |
+| Name, email, phone, city, LinkedIn | Your details, or else the resume |
 | Current company and title | Latest role in the resume |
 | Years of experience | Total from the resume; for a skill, only the roles that mention it |
 | Anything else, including open-ended questions | Left blank for you |
@@ -307,15 +307,15 @@ Automating LinkedIn is against its terms of service and can get an account restr
 
 ---
 
-## 📊 ATS Optimisation Logic
+## 📊 ATS Optimization Logic
 
 | ATS factor | How Scholar-Bot handles it |
 |-----------|---------------------------|
-| Keyword density | AI mirrors exact phrasing from JD into bullets + summary |
+| Keyword density | The AI mirrors exact phrasing from the job description in the bullets and the summary |
 | Section headers | Standard ALL-CAPS headers, linear PDF flow |
-| Parse-ability | reportlab generates single-column, image-free PDF |
+| Parsability | reportlab generates a single-column, image-free PDF |
 | Ordering | Experience sorted by date, most recent first |
-| Missing skills | AI adds keywords only where truthfully applicable |
+| Missing skills | The AI adds keywords only where they are true |
 
 The before/after ATS score (shown in the Optimised Resumes section) is computed from a 7-rule keyword audit:
 
@@ -346,19 +346,19 @@ The before/after ATS score (shown in the Optimised Resumes section) is computed 
 
 ## ⚠️ Limitations
 
-- **Cautious form filling** — many forms have a question only you can answer, so expect "Needs you" often. The form logic is tested with a fake browser, not against live LinkedIn pages.
-- **LinkedIn rate limiting** — too many requests in a short window returns empty results. Wait 5–10 min.
-- **Easy Apply only** — Auto Apply works on jobs with LinkedIn's "Easy Apply" button. External application sites are skipped.
-- **CAPTCHA / 2FA** — if LinkedIn challenges you, run with `headless=False` and solve manually.
-- **OCR quality** — depends on scan quality; use 300 DPI+ for best results on image resumes.
-- **HTML changes** — LinkedIn updates its markup occasionally; if scraping breaks, update selectors in `src/linkedin_scraper.py`.
+- **Cautious form filling**: many forms have a question only you can answer, so expect to see "Needs you" often. The form logic is tested with a fake browser, not against live LinkedIn pages.
+- **LinkedIn rate limiting**: too many requests in a short time return empty results. Wait 5–10 minutes.
+- **Easy Apply only**: Auto Apply works on jobs with LinkedIn's "Easy Apply" button. External application sites are skipped.
+- **CAPTCHA / 2FA**: if LinkedIn challenges you, run with `headless=False` and solve it manually.
+- **OCR quality**: it depends on the scan. Use 300 DPI or more for the best results with image resumes.
+- **HTML changes**: LinkedIn updates its markup occasionally; if scraping breaks, update the selectors in `src/linkedin_scraper.py`.
 
 ---
 
 ## 🗺️ Roadmap
 
 - [ ] Working Indeed / Glassdoor search (the scrapers exist but Cloudflare blocks them), and Naukri
-- [ ] AI-generated cover letter per job
+- [ ] An AI-generated cover letter for each job
 - [ ] Application tracking dashboard
 - [ ] `.docx` resume input
 - [ ] Docker image
@@ -368,7 +368,7 @@ The before/after ATS score (shown in the Optimised Resumes section) is computed 
 
 ## 📄 License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
 
 ---
 
