@@ -1,0 +1,170 @@
+[
+ {
+  "title": "Backend Software Engineer",
+  "company": "Contoso Cloud",
+  "location": "Austin, TX",
+  "days_ago": 2,
+  "description": "Build Java and Spring Boot microservices that publish to Kafka. SQL, AWS, Docker, Kubernetes and CI/CD. 3+ years of experience."
+ },
+ {
+  "title": "Senior Java Developer",
+  "company": "Northwind Payments",
+  "location": "Remote, United States",
+  "days_ago": 4,
+  "description": "Own Java, Spring and Hibernate services backed by PostgreSQL and Kafka. REST APIs, Git, Jenkins. 5+ years of experience."
+ },
+ {
+  "title": "Platform Engineer",
+  "company": "Fabrikam Logistics",
+  "location": "Denver, CO",
+  "days_ago": 6,
+  "description": "Run Kubernetes clusters on AWS with Terraform, Grafana and Prometheus. Linux, CI/CD and Python. 4 years of experience."
+ },
+ {
+  "title": "Python Developer",
+  "company": "Adventure Works",
+  "location": "Seattle, WA",
+  "days_ago": 1,
+  "description": "Develop Python services with FastAPI, REST, PostgreSQL, Docker and Git in an agile team."
+ },
+ {
+  "title": "GenAI Application Engineer",
+  "company": "Tailspin Labs",
+  "location": "Remote, United States",
+  "days_ago": 3,
+  "description": "Ship LLM and RAG features in Python with vector databases. Agentic AI experience, REST APIs and AWS preferred."
+ },
+ {
+  "title": "Machine Learning Engineer",
+  "company": "Litware AI",
+  "location": "San Francisco, CA",
+  "days_ago": 5,
+  "description": "Train and deploy models with Python, PyTorch, TensorFlow, numpy, pandas, MLOps and Kubernetes."
+ },
+ {
+  "title": "Software Engineer, Order Systems",
+  "company": "Alpine Ski House",
+  "location": "Chicago, IL",
+  "days_ago": 8,
+  "description": "Java microservices for order management: Spring Boot, Kafka, RabbitMQ, MongoDB, SQL and Git."
+ },
+ {
+  "title": "Full Stack Engineer",
+  "company": "Wingtip Toys",
+  "location": "New York, NY",
+  "days_ago": 10,
+  "description": "React, TypeScript and Nodejs front end with Java or Python APIs, SQL and HTML."
+ },
+ {
+  "title": "Data Engineer",
+  "company": "Proseware Analytics",
+  "location": "Boston, MA",
+  "days_ago": 7,
+  "description": "Spark, Airflow, dbt, Snowflake, Kafka, Python and SQL pipelines on GCP."
+ },
+ {
+  "title": "DevOps Engineer",
+  "company": "Coho Winery Tech",
+  "location": "Portland, OR",
+  "days_ago": 12,
+  "description": "Ansible, Terraform, Jenkins, Docker, Kubernetes, Linux, bash and AWS."
+ },
+ {
+  "title": "Integration Engineer",
+  "company": "Fourth Coffee",
+  "location": "Austin, TX",
+  "days_ago": 14,
+  "description": "Connect internal systems with REST APIs, RabbitMQ, Quartz Scheduler, Java and SQL."
+ },
+ {
+  "title": "Site Reliability Engineer",
+  "company": "Lamna Healthcare",
+  "location": "Atlanta, GA",
+  "days_ago": 9,
+  "description": "Go, Kubernetes, Prometheus, Grafana, Linux and incident leadership."
+ },
+ {
+  "title": "Frontend Developer",
+  "company": "VanArsdel Design",
+  "location": "Remote, United States",
+  "days_ago": 11,
+  "description": "Angular, Vue, TypeScript, CSS, HTML and Figma."
+ },
+ {
+  "title": "iOS Developer",
+  "company": "Margie's Travel",
+  "location": "Miami, FL",
+  "days_ago": 13,
+  "description": "Swift apps with REST APIs, Git and Jira."
+ },
+ {
+  "title": "Android Developer",
+  "company": "Bellows Fitness",
+  "location": "San Diego, CA",
+  "days_ago": 15,
+  "description": "Kotlin and Java Android apps, REST, Git and agile delivery."
+ },
+ {
+  "title": ".NET Developer",
+  "company": "Relecloud",
+  "location": "Phoenix, AZ",
+  "days_ago": 16,
+  "description": "C# services, Azure, SQL and Redis."
+ },
+ {
+  "title": "Ruby on Rails Developer",
+  "company": "Trey Research",
+  "location": "Remote, United States",
+  "days_ago": 18,
+  "description": "Ruby, Rails, PostgreSQL and Redis."
+ },
+ {
+  "title": "PHP Web Developer",
+  "company": "Best For You Organics",
+  "location": "Columbus, OH",
+  "days_ago": 20,
+  "description": "PHP, Laravel, MySQL, HTML and CSS."
+ },
+ {
+  "title": "Game Programmer",
+  "company": "Blue Yonder Games",
+  "location": "Austin, TX",
+  "days_ago": 21,
+  "description": "C++ gameplay systems and shaders."
+ },
+ {
+  "title": "Embedded Engineer",
+  "company": "Humongous Robotics",
+  "location": "Pittsburgh, PA",
+  "days_ago": 22,
+  "description": "C++ and Rust firmware on Linux and Unix."
+ },
+ {
+  "title": "Scientific Programmer",
+  "company": "Southridge Video",
+  "location": "Ann Arbor, MI",
+  "days_ago": 23,
+  "description": "Matlab and R analysis code."
+ },
+ {
+  "title": "Product Designer",
+  "company": "Lucerne Publishing",
+  "location": "Remote, United States",
+  "days_ago": 5,
+  "description": "Figma, user research and communication."
+ },
+ {
+  "title": "Engineering Manager",
+  "company": "Contoso Cloud",
+  "location": "Austin, TX",
+  "days_ago": 17,
+  "description": "Leadership, mentoring and agile delivery for Java and AWS teams. 8+ years of experience."
+ },
+ {
+  "title": "Java Developer (Contract)",
+  "company": "Northwind Traders",
+  "location": "Toronto, Ontario, Canada",
+  "days_ago": 27,
+  "description": "Java, Spring Boot, Kafka, SQL and Jenkins."
+ }
+]

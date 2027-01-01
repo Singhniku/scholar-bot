@@ -24,7 +24,7 @@ fail() { echo -e "${RED}[push] FAILED:${NC} $*"; exit 1; }
 
 # ── 1. Run tests ──────────────────────────────────────────────────────────────
 log "Running test suite…"
-if ! python3 -m pytest skills/ -v --tb=short 2>&1; then
+if ! python3 -m pytest -v --tb=short 2>&1; then
     fail "Tests failed — nothing was pushed. Fix the failing tests and try again."
 fi
 log "All tests passed ✓"
@@ -36,7 +36,13 @@ git add \
     skills/ \
     app.py \
     main.py \
-    config.py \
+    scripts/ \
+    demo/ \
+    .streamlit/config.toml \
+    packages.txt \
+    constraints.txt \
+    pyproject.toml \
+    conftest.py \
     requirements.txt \
     .env.example \
     .gitignore \

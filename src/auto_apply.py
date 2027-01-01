@@ -5,39 +5,37 @@ Flow:
   1. Log in to LinkedIn (stores cookies for re-use).
   2. Navigate to a job's Easy Apply page.
   3. Auto-fill every form step using resume_data.
-  4. Take a screenshot of the final review page.
-  5. Wait for a human "Submit" signal (threading.Event).
-  6. Submit or discard based on signal value.
+  4. Stop and hand the application to the person ("needs you") if any question
+     can't be answered from their settings or resume (see form_answers.py).
+  5. Otherwise screenshot the review page and wait for an explicit Approve.
+  6. Submit only after Approve; anything else discards the application.
 
-The class is designed to be driven from a Streamlit thread:
-  - status updates are pushed to a shared dict the UI can poll.
-  - screenshots are base64-encoded PNGs the UI can render with st.image.
+The class runs in a worker thread and talks to the UI only through an
+ApprovalBoard (see approvals.py).
 """
 import base64
-import io
 import logging
-import os
-import re
-import tempfile
-import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
+
+from .approvals import ApprovalBoard, job_key
+from .form_answers import Field, clean_label, decide
+from .user_details import UserDetails
 
 logger = logging.getLogger(__name__)
+# Selenium's debug log records request bodies, i.e. the password and typed values.
+logging.getLogger("selenium").setLevel(logging.WARNING)
 
 # -─ Selenium imports (lazy so the rest of the app works without a browser) ───
 try:
     from selenium import webdriver
     from selenium.common.exceptions import (
-        ElementNotInteractableException,
         NoSuchElementException,
         TimeoutException,
-        StaleElementReferenceException,
     )
     from selenium.webdriver.chrome.options import Options as ChromeOptions
     from selenium.webdriver.chrome.service import Service as ChromeService
-    from selenium.webdriver.common.action_chains import ActionChains
     from selenium.webdriver.common.by import By
     from selenium.webdriver.common.keys import Keys
     from selenium.webdriver.support import expected_conditions as EC
@@ -56,15 +54,7 @@ _SEL = {
     "next_btn": "button[aria-label='Continue to next step'], button[aria-label='Review your application']",
     "submit_btn": "button[aria-label='Submit application']",
     "close_btn": "button[aria-label='Dismiss']",
-    "phone_input": "input[id*='phoneNumber'], input[name*='phone']",
-    "city_input": "input[id*='city'], input[aria-label*='City']",
-    "linkedin_url_input": "input[id*='linkedInUrl'], input[aria-label*='LinkedIn']",
-    "website_input": "input[id*='website'], input[aria-label*='Website']",
     "resume_upload": "input[type='file']",
-    "text_inputs": "input[type='text']:not([disabled]), input[type='email']:not([disabled])",
-    "textarea": "textarea:not([disabled])",
-    "radio_yes": "label[for*='yes'], input[value='Yes']",
-    "select_el": "select:not([disabled])",
     "error_msg": "span[data-test-form-element-validation-error]",
 }
 
@@ -81,6 +71,7 @@ class ApplicationStatus:
     REVIEWING = "reviewing"
     WAITING_APPROVAL = "waiting_approval"
     SUBMITTING = "submitting"
+    NEEDS_YOU = "needs_you"
     DONE = "done"
     FAILED = "failed"
     SKIPPED = "skipped"
@@ -89,7 +80,7 @@ class ApplicationStatus:
 class AutoApply:
     """
     Drives LinkedIn Easy Apply for a list of jobs.
-    Designed to run in a background thread with Streamlit polling `status_dict`.
+    Designed to run in a background thread while the UI polls the board.
     """
 
     def __init__(
@@ -97,20 +88,22 @@ class AutoApply:
         email: str,
         password: str,
         resume_data: dict[str, Any],
-        resume_pdf_path: str,
+        board: ApprovalBoard,
+        details: Optional[UserDetails] = None,
+        resume_pdfs: Optional[dict[str, str]] = None,
         headless: bool = False,
-        on_status: Optional[Callable[[str, str, Optional[str]], None]] = None,
+        approval_timeout: float = 300,
     ):
         """
         Parameters
         ----------
-        email, password   : LinkedIn credentials
-        resume_data       : structured resume dict (from SkillsExtractor)
-        resume_pdf_path   : absolute path to the ATS-optimised PDF to upload
-        headless          : run Chrome in background (screenshot-only review)
-        on_status(job_id, status, screenshot_b64)
-                          : callback fired on state changes; screenshot is
-                            base64-encoded PNG or None
+        email, password  : LinkedIn credentials (kept in memory only)
+        resume_data      : structured resume dict
+        board            : shared state used for status and approval
+        details          : what the person typed in "Your details"
+        resume_pdfs      : job_key -> path of the PDF to upload for that job
+        headless         : run Chrome in background (screenshot-only review)
+        approval_timeout : seconds to wait for Approve before skipping
         """
         if not SELENIUM_AVAILABLE:
             raise RuntimeError(
@@ -120,14 +113,14 @@ class AutoApply:
 
         self.email = email
         self.password = password
+        self.details = details or UserDetails()
         self.resume_data = resume_data
-        self.resume_pdf_path = resume_pdf_path
+        self.resume_pdfs = resume_pdfs or {}
+        self.board = board
         self.headless = headless
-        self.on_status = on_status or (lambda *_: None)
+        self.approval_timeout = approval_timeout
 
         self._driver: Optional[webdriver.Chrome] = None
-        self._submit_event: Optional[threading.Event] = None
-        self._approve: bool = False
 
     # ── Public API ──────────────────────────────────────────────────────────
 
@@ -137,26 +130,29 @@ class AutoApply:
         Returns list of result dicts: {job_id, title, company, status, error}.
         """
         results = []
+        fatal = ""
         try:
             self._start_driver()
             self._login()
 
             for job in jobs:
+                if self.board.cancelled:
+                    break
                 result = self._apply_single(job)
+                self.board.update(job_key(job), result["status"],
+                                  error=result.get("error", ""),
+                                  questions=result.get("questions", []))
                 results.append(result)
 
         except Exception as e:
-            logger.error(f"Fatal error in auto-apply: {e}")
+            # Log the type only: browser errors can echo typed values.
+            logger.error(f"Fatal error in auto-apply: {type(e).__name__}")
+            fatal = str(e) if isinstance(e, RuntimeError) else type(e).__name__
         finally:
             self._quit_driver()
+            self.board.finish(fatal)
 
         return results
-
-    def signal_submit(self, approve: bool):
-        """Call from the UI thread to approve or reject the current application."""
-        self._approve = approve
-        if self._submit_event:
-            self._submit_event.set()
 
     # ── Driver setup ────────────────────────────────────────────────────────
 
@@ -198,7 +194,6 @@ class AutoApply:
     # ── Login ────────────────────────────────────────────────────────────────
 
     def _login(self):
-        self.on_status("__global__", ApplicationStatus.LOGGING_IN, None)
         self._driver.get(_LOGIN_URL)
         time.sleep(2)
 
@@ -237,7 +232,8 @@ class AutoApply:
         if not url:
             return {**result_base, "status": ApplicationStatus.SKIPPED, "error": "No URL"}
 
-        self.on_status(job_id, ApplicationStatus.NAVIGATING, None)
+        key = job_key(job)
+        self.board.update(key, ApplicationStatus.NAVIGATING)
         try:
             self._driver.get(url)
             time.sleep(3)
@@ -259,33 +255,32 @@ class AutoApply:
                 }
 
             # Fill multi-step form
-            self.on_status(job_id, ApplicationStatus.FILLING, None)
-            self._fill_application_form(job)
+            self.board.update(key, ApplicationStatus.FILLING)
+            reached_review, questions = self._fill_application_form(job)
+            if questions or not reached_review:
+                self._dismiss()
+                return {
+                    **result_base,
+                    "status": ApplicationStatus.NEEDS_YOU,
+                    "error": "Not submitted. Open the job and finish it yourself.",
+                    "questions": questions or ["The final review step was not reached."],
+                }
 
             # Show review screenshot and wait for human approval
-            screenshot = self._screenshot_b64()
-            self.on_status(job_id, ApplicationStatus.WAITING_APPROVAL, screenshot)
+            approved = self.board.wait_for_approval(
+                key, self._screenshot_b64(), self.approval_timeout)
 
-            self._submit_event = threading.Event()
-            self._approve = False
-            self._submit_event.wait(timeout=300)  # 5-minute window
-
-            if not self._approve:
-                # Dismiss the modal
-                try:
-                    self._driver.find_element(
-                        By.CSS_SELECTOR, _SEL["close_btn"]
-                    ).click()
-                except Exception:
-                    pass
+            if approved is not True:
+                self._dismiss()
                 return {
                     **result_base,
                     "status": ApplicationStatus.SKIPPED,
-                    "error": "User skipped",
+                    "error": "You skipped it" if approved is False
+                             else "No approval in time",
                 }
 
             # Submit
-            self.on_status(job_id, ApplicationStatus.SUBMITTING, None)
+            self.board.update(key, ApplicationStatus.SUBMITTING)
             try:
                 submit_btn = self._wait(10).until(
                     EC.element_to_be_clickable(
@@ -295,45 +290,43 @@ class AutoApply:
                 submit_btn.click()
                 time.sleep(3)
                 logger.info(f"Applied to {title} @ {company}")
-                self.on_status(job_id, ApplicationStatus.DONE, self._screenshot_b64())
                 return {**result_base, "status": ApplicationStatus.DONE}
             except TimeoutException:
-                # Sometimes "Review" button leads to submit on next click
-                try:
-                    self._click_next()
-                    time.sleep(2)
-                    submit_btn = self._wait(5).until(
-                        EC.element_to_be_clickable(
-                            (By.CSS_SELECTOR, _SEL["submit_btn"])
-                        )
-                    )
-                    submit_btn.click()
-                    time.sleep(3)
-                    return {**result_base, "status": ApplicationStatus.DONE}
-                except Exception as e2:
-                    return {
-                        **result_base,
-                        "status": ApplicationStatus.FAILED,
-                        "error": f"Submit failed: {e2}",
-                    }
+                return {
+                    **result_base,
+                    "status": ApplicationStatus.FAILED,
+                    "error": "Submit button disappeared; nothing was submitted.",
+                }
 
         except Exception as e:
-            logger.error(f"Error applying to {title}: {e}")
-            return {**result_base, "status": ApplicationStatus.FAILED, "error": str(e)}
+            logger.error(f"Error applying to {title}: {type(e).__name__}")
+            return {**result_base, "status": ApplicationStatus.FAILED,
+                    "error": type(e).__name__}
+
+    def _dismiss(self):
+        try:
+            self._driver.find_element(By.CSS_SELECTOR, _SEL["close_btn"]).click()
+        except Exception:
+            pass
 
     # ── Form filling ─────────────────────────────────────────────────────────
 
-    def _fill_application_form(self, job: dict[str, Any]):
-        """Iterate through Easy Apply steps, filling fields on each page."""
+    def _fill_application_form(self, job: dict[str, Any]) -> tuple[bool, list[str]]:
+        """
+        Walk the Easy Apply steps. Returns (reached_submit_step, open_questions).
+        Stops at the first step holding a question it must not answer.
+        """
         max_steps = 10
-        for step in range(max_steps):
-            self._fill_current_step()
+        for _ in range(max_steps):
+            questions = self._fill_current_step(job)
+            if questions:
+                return False, questions
             time.sleep(1)
 
             # Check for submit button (last step)
             try:
                 self._driver.find_element(By.CSS_SELECTOR, _SEL["submit_btn"])
-                break  # Reached review/submit step
+                return True, []
             except NoSuchElementException:
                 pass
 
@@ -342,80 +335,116 @@ class AutoApply:
                 break
 
             time.sleep(2)
+        return False, []
 
-    def _fill_current_step(self):
-        """Fill all visible form fields in the current modal step."""
-        rd = self.resume_data
+    def _fill_current_step(self, job: dict[str, Any]) -> list[str]:
+        """Fill the visible modal step; return the questions left for the person."""
+        modal = self._driver.find_element(By.CSS_SELECTOR, _SEL["modal"])
+        self._upload_resume(modal, job)
 
-        # Upload resume PDF if file input is present and empty
+        open_questions: list[str] = []
+        for field, apply in self._collect_fields(modal):
+            decision = decide(field, self.resume_data, self.details, job)
+            label = clean_label(field.label) or "Unlabelled field"
+            if decision.action == "stop":
+                open_questions.append(f"{label} ({decision.reason})")
+            elif decision.action == "fill":
+                try:
+                    apply(decision.value)
+                except Exception:
+                    open_questions.append(f"{label} (could not fill it in)")
+        return open_questions
+
+    def _upload_resume(self, modal, job: dict[str, Any]):
+        pdf = self.resume_pdfs.get(job_key(job))
+        if not pdf:
+            return
+        for fi in modal.find_elements(By.CSS_SELECTOR, _SEL["resume_upload"]):
+            if fi.is_displayed():
+                fi.send_keys(str(Path(pdf).resolve()))
+                time.sleep(2)
+                break
+
+    def _collect_fields(self, modal):
+        """Yield (Field, apply_function) for every control in the modal step."""
+        fields = []
+
+        for el in modal.find_elements(By.CSS_SELECTOR, "input, textarea"):
+            kind = (el.get_attribute("type") or "text").lower()
+            if kind in ("hidden", "file", "radio", "checkbox", "submit", "button"):
+                continue
+            if not el.is_displayed() or not el.is_enabled():
+                continue
+            fields.append((Field(
+                "textarea" if el.tag_name == "textarea" else "text",
+                self._get_label(el), required=self._is_required(el),
+                current=el.get_attribute("value") or "",
+            ), lambda value, el=el: self._fill_text(el, value)))
+
+        for el in modal.find_elements(By.CSS_SELECTOR, "select"):
+            if not el.is_displayed() or not el.is_enabled():
+                continue
+            select = Select(el)
+            chosen = select.all_selected_options
+            fields.append((Field(
+                "select", self._get_label(el),
+                options=[o.text.strip() for o in select.options],
+                required=self._is_required(el),
+                current=chosen[0].text.strip() if chosen else "",
+            ), lambda value, select=select: select.select_by_visible_text(value)))
+
+        for group in modal.find_elements(By.CSS_SELECTOR, "fieldset"):
+            radios = group.find_elements(By.CSS_SELECTOR, "input[type='radio']")
+            if not radios or not group.is_displayed():
+                continue
+            labels = [self._option_label(group, r) for r in radios]
+            options = [(lab.text.strip() if lab else r.get_attribute("value") or "")
+                       for r, lab in zip(radios, labels)]
+            question = self._group_question(group, options)
+            current = next((o for r, o in zip(radios, options) if r.is_selected()), "")
+
+            def click(value, radios=radios, labels=labels, options=options):
+                i = options.index(value)
+                (labels[i] or radios[i]).click()
+
+            fields.append((Field(
+                "radio", question, options=options, current=current,
+                required=any(self._is_required(r) for r in radios),
+            ), click))
+
+        for box in modal.find_elements(By.CSS_SELECTOR, "input[type='checkbox']"):
+            label = self._get_label(box)
+            fields.append((Field(
+                "checkbox", label, required=self._is_required(box),
+                current="checked" if box.is_selected() else "",
+            ), lambda value: None))
+
+        return fields
+
+    def _option_label(self, group, radio):
+        rid = radio.get_attribute("id")
+        if not rid:
+            return None
         try:
-            file_inputs = self._driver.find_elements(By.CSS_SELECTOR, _SEL["resume_upload"])
-            for fi in file_inputs:
-                if fi.is_displayed() and self.resume_pdf_path:
-                    fi.send_keys(str(Path(self.resume_pdf_path).resolve()))
-                    time.sleep(2)
-                    break
-        except Exception:
-            pass
+            return group.find_element(By.CSS_SELECTOR, f"label[for='{rid}']")
+        except NoSuchElementException:
+            return None
 
-        # Phone number
-        self._fill_by_selector(_SEL["phone_input"], rd.get("phone", ""))
-
-        # Fill labelled text inputs intelligently
+    def _group_question(self, group, options: list[str]) -> str:
         try:
-            inputs = self._driver.find_elements(By.CSS_SELECTOR, _SEL["text_inputs"])
-            for inp in inputs:
-                if not inp.is_displayed():
-                    continue
-                label = self._get_label(inp).lower()
-                value = self._infer_value(label, rd)
-                if value and not inp.get_attribute("value"):
-                    self._safe_fill(inp, value)
-        except Exception as e:
-            logger.debug(f"Text fill error: {e}")
+            return group.find_element(By.CSS_SELECTOR, "legend").text
+        except NoSuchElementException:
+            return "\n".join(line for line in group.text.splitlines()
+                             if line.strip() not in options)
 
-        # Textareas (cover letter, additional info)
-        try:
-            textareas = self._driver.find_elements(By.CSS_SELECTOR, _SEL["textarea"])
-            for ta in textareas:
-                if ta.is_displayed() and not ta.get_attribute("value"):
-                    label = self._get_label(ta).lower()
-                    if "cover" in label or "additional" in label or "summary" in label:
-                        self._safe_fill(ta, rd.get("summary", ""))
-        except Exception:
-            pass
+    @staticmethod
+    def _is_required(el) -> bool:
+        return bool(el.get_attribute("required")) or el.get_attribute("aria-required") == "true"
 
-        # Selects (dropdowns)
-        try:
-            selects = self._driver.find_elements(By.CSS_SELECTOR, _SEL["select_el"])
-            for sel in selects:
-                if sel.is_displayed():
-                    self._fill_select(sel, rd)
-        except Exception:
-            pass
-
-        # Radio buttons — prefer "Yes" for work authorization / sponsorship questions
-        try:
-            for radio in self._driver.find_elements(
-                By.CSS_SELECTOR, "fieldset input[type='radio']"
-            ):
-                container = radio.find_element(By.XPATH, "./ancestor::fieldset[1]")
-                question = container.text.lower()
-                if any(
-                    kw in question
-                    for kw in ("authorized", "legally", "citizen", "eligible")
-                ):
-                    yes_label = container.find_element(
-                        By.XPATH, ".//label[contains(translate(text(),'YES','yes'),'yes')]"
-                    )
-                    yes_label.click()
-                elif "sponsor" in question:
-                    no_label = container.find_element(
-                        By.XPATH, ".//label[contains(translate(text(),'NO','no'),'no')]"
-                    )
-                    no_label.click()
-        except Exception:
-            pass
+    def _fill_text(self, el, value: str):
+        el.click()
+        el.clear()
+        el.send_keys(str(value))
 
     def _click_next(self) -> bool:
         for selector in (
@@ -434,25 +463,6 @@ class AutoApply:
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
-    def _fill_by_selector(self, selector: str, value: str):
-        if not value:
-            return
-        try:
-            el = self._driver.find_element(By.CSS_SELECTOR, selector)
-            if el.is_displayed() and not el.get_attribute("value"):
-                self._safe_fill(el, value)
-        except NoSuchElementException:
-            pass
-
-    @staticmethod
-    def _safe_fill(el, value: str):
-        try:
-            el.click()
-            el.clear()
-            el.send_keys(str(value))
-        except Exception:
-            pass
-
     def _get_label(self, el) -> str:
         """Return the associated label text for a form element."""
         try:
@@ -467,60 +477,3 @@ class AutoApply:
         except Exception:
             pass
         return el.get_attribute("placeholder") or el.get_attribute("aria-label") or ""
-
-    @staticmethod
-    def _infer_value(label: str, rd: dict[str, Any]) -> str:
-        """Map a field label to a resume value."""
-        mapping = {
-            "phone": rd.get("phone", ""),
-            "mobile": rd.get("phone", ""),
-            "email": rd.get("email", ""),
-            "first name": (rd.get("name", "") or "").split()[0] if rd.get("name") else "",
-            "last name": " ".join((rd.get("name", "") or "").split()[1:]),
-            "full name": rd.get("name", ""),
-            "name": rd.get("name", ""),
-            "city": (rd.get("location", "") or "").split(",")[0].strip(),
-            "location": rd.get("location", ""),
-            "address": rd.get("location", ""),
-            "linkedin": rd.get("linkedin_url", ""),
-            "website": rd.get("linkedin_url", ""),
-            "years of experience": str(rd.get("experience_years", "")),
-            "experience": str(rd.get("experience_years", "")),
-            "current title": rd.get("current_title", ""),
-            "current company": (
-                rd.get("experience", [{}])[0].get("company", "") if rd.get("experience") else ""
-            ),
-            "summary": rd.get("summary", ""),
-        }
-        for key, val in mapping.items():
-            if key in label:
-                return val
-        return ""
-
-    def _fill_select(self, sel_el, rd: dict[str, Any]):
-        try:
-            sel = Select(sel_el)
-            options = [o.text.lower() for o in sel.options]
-            label = self._get_label(sel_el).lower()
-
-            # Work authorization
-            if "authorized" in label or "work" in label:
-                for opt in ("yes", "i am authorized", "authorized to work"):
-                    if any(opt in o for o in options):
-                        sel.select_by_visible_text(
-                            next(o for o in sel.options if opt in o.text.lower()).text
-                        )
-                        return
-
-            # Experience years
-            exp = rd.get("experience_years", 0)
-            if "experience" in label or "year" in label:
-                for opt in sel.options:
-                    try:
-                        nums = re.findall(r"\d+", opt.text)
-                        if nums and int(nums[0]) <= int(exp or 0):
-                            sel.select_by_visible_text(opt.text)
-                    except Exception:
-                        pass
-        except Exception:
-            pass

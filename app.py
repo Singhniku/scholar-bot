@@ -2,18 +2,20 @@
 Scholar-Bot Streamlit Web UI
 Run: streamlit run app.py
 """
-import base64
+import html
 import json
 import logging
 import os
-import tempfile
-import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import streamlit as st
 from dotenv import load_dotenv
+
+from src import apply_panel, demo, user_details as ud
+from src.approvals import ApprovalBoard, job_key
+from src.keys import clean_key
 
 load_dotenv()
 logging.basicConfig(level=logging.INFO)
@@ -25,10 +27,11 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+DEMO = demo.is_demo()
 
 st.markdown("""
 <style>
-.main-header{font-size:2.4rem;font-weight:700;color:#1e3a5f;margin-bottom:0.1rem}
+.main-header{font-size:2.4rem;font-weight:700;color:#3b7dc4;margin-bottom:0.1rem}
 .sub-header{font-size:1rem;color:#666;margin-bottom:1.2rem}
 .job-card{border:1px solid #dce6f5;border-radius:12px;padding:1rem 1.2rem;
           margin-bottom:0.8rem;background:#fafcff;transition:border .2s}
@@ -41,7 +44,7 @@ st.markdown("""
 .badge-red   {background:#f8d7da;color:#721c24}
 .badge-grey  {background:#e9ecef;color:#495057}
 .warn-box{background:#fff8e1;border-left:4px solid #ffc107;
-          border-radius:6px;padding:0.7rem 1rem;margin-bottom:1rem;font-size:.9rem}
+          border-radius:6px;padding:0.7rem 1rem;margin-bottom:1rem;font-size:.9rem;color:#5c4400}
 </style>
 """, unsafe_allow_html=True)
 
@@ -64,6 +67,17 @@ def fmt_date(dt) -> str:
     if isinstance(dt, str):
         return dt
     return dt.strftime("%b %d, %Y")
+
+
+def _escaped(value: Any) -> Any:
+    """Escape resume / job text before it goes into raw HTML."""
+    if isinstance(value, str):
+        return html.escape(value)
+    if isinstance(value, list):
+        return [_escaped(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _escaped(v) for k, v in value.items()}
+    return value
 
 
 def _ai_available(provider: str, google_key: str, anthropic_key: str) -> bool:
@@ -89,7 +103,7 @@ _ATS_KEYWORD_RULES = [
 
 def _ats_audit_keyword(text: str, rd: dict) -> dict[str, Any]:
     """Keyword-only ATS audit — no AI call."""
-    checks, score = {}, 0
+    score = 0
     word_count = len(text.split())
 
     rules_result = {
@@ -169,7 +183,7 @@ Resume text (first 3000 chars):
         base["summary_suggestion"] = ai_result.get("summary_suggestion", "")
         base["mode"]            = "ai"
     except Exception as e:
-        logger.warning(f"AI ATS audit failed, using keyword score: {e}")
+        logger.warning(f"AI ATS audit failed, using keyword score: {type(e).__name__}")
 
     return base
 
@@ -208,7 +222,8 @@ def _normalize_resume(rd: Any) -> dict:
         return int(m.group(0)) if m else 0
 
     norm: dict = {}
-    for k in ("name","email","phone","location","linkedin","summary","current_title"):
+    for k in ("name","email","phone","location","linkedin","linkedin_url",
+              "summary","current_title"):
         norm[k] = _as_str(rd.get(k, ""))
     norm["experience_years"] = _as_int(rd.get("experience_years", 0))
 
@@ -286,12 +301,12 @@ def _render_resume_viewer(rd: dict, *, key_prefix: str = "rv"):
     summary, skills, work history with bullets, education, certifications.
     Used for both the parsed Resume Snapshot and the Optimised Resume preview.
     """
-    rd = rd or {}
+    rd = _escaped(rd or {})
     name     = rd.get("name", "") or ""
     email    = rd.get("email", "") or ""
     phone    = rd.get("phone", "") or ""
     loc      = rd.get("location", "") or ""
-    linkedin = rd.get("linkedin", "") or ""
+    linkedin = rd.get("linkedin_url", "") or rd.get("linkedin", "") or ""
     contact  = " · ".join(p for p in [email, phone, loc, linkedin] if p)
 
     # The resume "page" — single white container so it reads as a document
@@ -563,7 +578,6 @@ def _ats_score_from_dict(opt_res: dict) -> int:
                  for e in opt_res.get("education",[])),
     ])
     word_count = len(text.split())
-    all_kw = [w.lower() for w in text.split() if len(w) > 2]
 
     from src.fallback_extractor import _TECH
     kw_count = sum(1 for kw in _TECH if kw in text.lower())
@@ -585,10 +599,7 @@ def _ats_score_from_dict(opt_res: dict) -> int:
 def _render_opt_resume(opt_res: dict, original_ats: int, job_title: str,
                        company: str, jurl: str, key_prefix: str):
     """Render full optimised resume preview with before/after ATS score and downloads."""
-    import tempfile as _tf
-    from pathlib import Path as _Path
-
-    opt_res = _normalize_resume(opt_res)
+    opt_res = _normalize_resume(_details().apply_to(opt_res))
     opt_ats = _ats_score_from_dict(opt_res)
 
     # ── Before / After ATS score ──────────────────────────────────────────────
@@ -629,64 +640,107 @@ def _render_opt_resume(opt_res: dict, original_ats: int, job_title: str,
     with dc:
         try:
             from src.resume_generator import ResumeGenerator
-            gen = ResumeGenerator()
-            with _tf.NamedTemporaryFile(delete=False, suffix=".pdf") as tp:
-                gen.generate_pdf(opt_res, tp.name)
-                pdf_bytes = _Path(tp.name).read_bytes()
-                import os as _os2; _os2.unlink(tp.name)
-            st.download_button("⬇ Download PDF", pdf_bytes,
+            st.download_button("⬇ Download PDF", ResumeGenerator().pdf_bytes(opt_res),
                                f"resume_{safe_co}.pdf", "application/pdf",
                                key=f"{key_prefix}_pdf",
-                               use_container_width=True, type="primary")
+                               width="stretch", type="primary")
         except Exception as e:
             st.error(f"PDF error: {e}")
 
     with dd:
         try:
             from src.resume_generator import ResumeGenerator
-            gen = ResumeGenerator()
-            with _tf.NamedTemporaryFile(delete=False, suffix=".md", mode="w") as tm:
-                gen.generate_markdown(opt_res, tm.name)
-                md_text = _Path(tm.name).read_text()
-                import os as _os2; _os2.unlink(tm.name)
-            st.download_button("⬇ Download Markdown", md_text,
+            st.download_button("⬇ Download Markdown",
+                               ResumeGenerator().markdown_text(opt_res),
                                f"resume_{safe_co}.md", "text/markdown",
                                key=f"{key_prefix}_md",
-                               use_container_width=True)
+                               width="stretch")
         except Exception as e:
             st.error(f"Markdown error: {e}")
 
     if jurl:
         st.link_button("🚀 Apply Now with This Resume →", jurl,
-                       use_container_width=True)
+                       width="stretch")
 
 
-@st.cache_resource
+# AI clients are cached per session only, so one visitor's key is never held
+# for, or shared with, another.
+def _session_cached(name: str, key: tuple, build):
+    cache = st.session_state.setdefault("_ai_cache", {})
+    if (name, key) not in cache:
+        cache[(name, key)] = build()
+    return cache[(name, key)]
+
+
 def _get_ai_client(provider: str, google_key: str, anthropic_key: str):
     from src.ai_client import AIClient
-    return AIClient.from_keys(provider=provider, google_key=google_key,
-                               anthropic_key=anthropic_key)
+    return _session_cached("client", (provider, google_key, anthropic_key),
+                           lambda: AIClient.from_keys(
+                               provider=provider, google_key=google_key,
+                               anthropic_key=anthropic_key))
 
 
-@st.cache_resource
 def _get_extractor(provider: str, google_key: str, anthropic_key: str):
     from src.skills_extractor import SkillsExtractor
     return SkillsExtractor(client=_get_ai_client(provider, google_key, anthropic_key))
 
 
-@st.cache_resource
 def _get_optimizer(provider: str, google_key: str, anthropic_key: str):
     from src.ats_optimizer import ATSOptimizer
     return ATSOptimizer(client=_get_ai_client(provider, google_key, anthropic_key))
+
+
+def _details() -> ud.UserDetails:
+    """What the person typed in "Your details" (session memory only)."""
+    get = st.session_state.get
+    return ud.UserDetails(
+        name=get("d_name", ""), email=get("d_email", ""), phone=get("d_phone", ""),
+        city=get("d_city", ""), country=get("d_country") or "",
+        linkedin_url=get("d_linkedin", ""),
+        authorized_countries=tuple(get("d_authorized", [])),
+        citizenships=tuple(get("d_citizenships", [])),
+        needs_sponsorship=get("d_sponsorship", ud.NOT_SET),
+        clearance=get("d_clearance", ud.NOT_SET),
+        disability=get("d_disability", ud.NOT_SET),
+        veteran=get("d_veteran", ud.NOT_SET),
+        gender=get("d_gender", ud.NOT_SET),
+        ethnicity=get("d_ethnicity", ud.NOT_SET),
+    )
+
+
+def _render_details_form() -> None:
+    with st.expander("👤 Your details (kept only in this browser session)"):
+        st.caption(
+            "Used to show and build your resume and, for auto-apply, to fill forms. "
+            "Nothing here is saved to disk or logged, and it is gone when you close "
+            "the tab. Fields you leave blank come from the resume you upload.")
+        a, b = st.columns(2)
+        a.text_input("Full name", key="d_name")
+        b.text_input("Email", key="d_email")
+        a.text_input("Phone", key="d_phone")
+        b.text_input("LinkedIn URL (optional)", key="d_linkedin")
+        a.text_input("City", key="d_city")
+        b.selectbox("Country", [""] + ud.COUNTRIES, key="d_country")
+        st.markdown("**Work authorisation and self-identification**")
+        st.caption(
+            "Application forms get these answers only if you set them here. Anything "
+            "left “not set” is left blank and the application is handed back to you.")
+        a, b = st.columns(2)
+        a.multiselect("Authorized to work in", ud.COUNTRIES, key="d_authorized")
+        b.multiselect("Citizen of", ud.COUNTRIES, key="d_citizenships")
+        a.selectbox("Needs visa sponsorship", ud.YES_NO, key="d_sponsorship")
+        b.selectbox("Security clearance held", ud.CLEARANCE_LEVELS, key="d_clearance")
+        a.selectbox("Disability", ud.YES_NO_DECLINE, key="d_disability")
+        b.selectbox("Protected veteran", ud.YES_NO_DECLINE, key="d_veteran")
+        a.selectbox("Gender", ud.GENDERS, key="d_gender")
+        b.selectbox("Race / ethnicity", ud.ETHNICITIES, key="d_ethnicity")
 
 
 # ── Session state ─────────────────────────────────────────────────────────────
 for k, v in {
     "resume_text": None, "resume_data": None, "ai_used": False,
     "jobs": None, "ranked_jobs": None, "ranked_jobs_all": None, "top_optimized": None,
-    "opt_pdf_paths": {}, "per_job_opt": {},
-    "apply_queue": [], "apply_results": [], "apply_status_map": {},
-    "apply_screenshot_map": {}, "apply_thread_running": False, "applier": None,
+    "per_job_opt": {}, "apply_queue": [], "apply_board": None,
 }.items():
     if k not in st.session_state:
         st.session_state[k] = v
@@ -695,60 +749,71 @@ for k, v in {
 # ── Sidebar ───────────────────────────────────────────────────────────────────
 with st.sidebar:
     st.markdown("### ⚙️ AI Provider")
-    ai_provider = st.selectbox(
-        "Provider",
-        options=["gemini", "anthropic"],
-        index=0 if os.getenv("AI_PROVIDER", "gemini") == "gemini" else 1,
-        format_func=lambda p: {"gemini": "Google Gemini (FREE)",
-                                "anthropic": "Anthropic Claude (Paid)"}[p],
-    )
-    if ai_provider == "gemini":
-        google_key    = st.text_input("Google API Key",
-                                       value=os.getenv("GOOGLE_API_KEY", ""),
-                                       type="password",
-                                       help="Free at aistudio.google.com")
-        anthropic_key = ""
-        active_key    = google_key
+    if DEMO:
+        ai_provider, anthropic_key = "gemini", ""
+        google_key = clean_key(st.text_input(
+            "Your Gemini API key (optional)", type="password", key="d_api_key",
+            help="Used only in this session; never saved or logged. "
+                 "Matching and scoring work without it."))
         if google_key:
-            st.caption("Model: gemini-2.5-flash · Free tier")
+            st.caption("With a key, your resume text is sent to Google Gemini.")
     else:
-        anthropic_key = st.text_input("Anthropic API Key",
-                                       value=os.getenv("ANTHROPIC_API_KEY", ""),
-                                       type="password")
-        google_key = ""
-        active_key = anthropic_key
-        if anthropic_key:
-            st.caption("Model: claude-sonnet-4-6")
+        ai_provider = st.selectbox(
+            "Provider",
+            options=["gemini", "anthropic"],
+            index=0 if os.getenv("AI_PROVIDER", "gemini") == "gemini" else 1,
+            format_func=lambda p: {"gemini": "Google Gemini (FREE)",
+                                    "anthropic": "Anthropic Claude (Paid)"}[p],
+        )
+        if ai_provider == "gemini":
+            google_key    = clean_key(st.text_input(
+                "Google API Key", value=clean_key(os.getenv("GOOGLE_API_KEY")),
+                type="password", help="Free at aistudio.google.com"))
+            anthropic_key = ""
+            if google_key:
+                st.caption("Model: " + os.getenv("GEMINI_MODEL", "gemini-2.5-flash"))
+        else:
+            anthropic_key = clean_key(st.text_input(
+                "Anthropic API Key", value=clean_key(os.getenv("ANTHROPIC_API_KEY")),
+                type="password"))
+            google_key = ""
+            if anthropic_key:
+                st.caption("Model: " + os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6"))
 
     st.divider()
     st.markdown("### 🔍 Job Search")
     job_title    = st.text_input("Job Title to Search",
                                   placeholder="e.g. Software Engineer, Data Scientist",
-                                  help="LinkedIn will be searched for this exact title. "
+                                  help="Job portals are searched for this title. "
                                        "Leave blank to search by resume skills only.")
-    location     = st.text_input("Location", value=os.getenv("DEFAULT_LOCATION","United States"))
-    num_jobs     = st.slider("Max Jobs to Fetch", 10, 100, 50, 10)
-    _SOURCE_OPTIONS = [
-        "LinkedIn",                          # works
-        "Instahyre",                          # works (API)
-        "Indeed (Cloudflare-blocked)",        # 403 always
-        "Glassdoor (Cloudflare-blocked)",     # 403 always
-    ]
-    _picked = st.multiselect(
-        "Job Portals",
-        options=_SOURCE_OPTIONS,
-        default=["LinkedIn", "Instahyre"],
-        help="LinkedIn + Instahyre return real results. "
-             "Indeed and Glassdoor put their search behind Cloudflare's "
-             "JS challenge — direct HTTP requests get 403. "
-             "They're listed for transparency; selecting them adds "
-             "near-zero results.",
-    )
-    # Strip the parenthetical disclaimer for downstream code
-    job_sources = [s.split(" (")[0] for s in _picked]
-    if any("Cloudflare" in s for s in _picked):
-        st.caption("⚠ Indeed / Glassdoor will return 0 — Cloudflare blocks scraping. "
-                   "Use LinkedIn + Instahyre for real results.")
+    if DEMO:
+        location, num_jobs, job_sources = "", 100, []
+        st.caption("Demo: jobs are a bundled list of fictional sample postings. "
+                   "No job site is contacted.")
+    else:
+        location     = st.text_input("Location", value=os.getenv("DEFAULT_LOCATION","United States"))
+        num_jobs     = st.slider("Max Jobs to Fetch", 10, 100, 50, 10)
+        _SOURCE_OPTIONS = [
+            "LinkedIn",                          # works
+            "Instahyre",                          # works (API)
+            "Indeed (Cloudflare-blocked)",        # 403 always
+            "Glassdoor (Cloudflare-blocked)",     # 403 always
+        ]
+        _picked = st.multiselect(
+            "Job Portals",
+            options=_SOURCE_OPTIONS,
+            default=["LinkedIn", "Instahyre"],
+            help="LinkedIn + Instahyre return real results. "
+                 "Indeed and Glassdoor put their search behind Cloudflare's "
+                 "JS challenge — direct HTTP requests get 403. "
+                 "They're listed for transparency; selecting them adds "
+                 "near-zero results.",
+        )
+        # Strip the parenthetical disclaimer for downstream code
+        job_sources = [s.split(" (")[0] for s in _picked]
+        if any("Cloudflare" in s for s in _picked):
+            st.caption("⚠ Indeed / Glassdoor will return 0 — Cloudflare blocks scraping. "
+                       "Use LinkedIn + Instahyre for real results.")
     min_match_pct= st.slider("Min Skill Match %", 0, 90, 25, 5,
                               help="Only show jobs where ≥ this % of required skills match your resume. "
                                    "In keyword (no-AI) mode scores rarely exceed 50% — "
@@ -759,47 +824,30 @@ with st.sidebar:
                         help="Show only jobs posted within this many days (1 = last 24 h)")
     optimize_top = st.slider("Auto-optimise Top N Jobs", 1, 5, 3)
 
-    st.divider()
-    st.markdown("### 🔗 LinkedIn")
-    li_profile_url = st.text_input(
-        "Profile URL",
-        value=os.getenv("LINKEDIN_PROFILE_URL", ""),
-        placeholder="https://www.linkedin.com/in/your-handle",
-        help="Optional. Added to generated resumes and used to pre-fill the "
-             "LinkedIn URL field on Easy Apply forms.",
-    )
-
-    env_email    = os.getenv("LINKEDIN_EMAIL", "")
-    env_password = os.getenv("LINKEDIN_PASSWORD", "")
-    with st.expander(
-        "🤖 Enable Auto-Apply (optional)",
-        expanded=bool(env_email and env_password),
-    ):
-        st.caption(
-            "Auto-Apply signs in to LinkedIn in a Chrome window to fill Easy "
-            "Apply forms on your behalf. Leave blank to use the app without it — "
-            "job search, matching, and resume optimisation all work without logging in."
-        )
-        li_email    = st.text_input("LinkedIn Email",    value=env_email)
-        li_password = st.text_input("LinkedIn Password", value=env_password,
-                                     type="password")
-        headless    = st.checkbox("Headless browser", value=False)
+    li_email, li_password, headless = "", "", False
+    if not DEMO:
+        st.divider()
+        env_email    = os.getenv("LINKEDIN_EMAIL", "")
+        env_password = os.getenv("LINKEDIN_PASSWORD", "")
+        with st.expander(
+            "🤖 Enable Auto-Apply (optional)",
+            expanded=bool(env_email and env_password),
+        ):
+            st.caption(
+                "Auto-Apply signs in to LinkedIn in a Chrome window to fill Easy "
+                "Apply forms on your behalf. Leave blank to use the app without it — "
+                "job search, matching, and resume optimisation all work without logging in. "
+                "Automating LinkedIn is against its terms; use it at your own risk."
+            )
+            li_email    = st.text_input("LinkedIn Email",    value=env_email)
+            li_password = st.text_input("LinkedIn Password", value=env_password,
+                                         type="password")
+            headless    = st.checkbox("Headless browser", value=False)
     st.divider()
     st.caption(f"Scholar-Bot v1.0 · {'Gemini (free)' if ai_provider=='gemini' else 'Claude'}")
 
 has_ai = _ai_available(ai_provider, google_key, anthropic_key)
-auto_apply_enabled = bool(li_email and li_password)
-
-# The LinkedIn profile URL is a live sidebar value — propagate it to any
-# resume dicts we've already produced so PDFs/previews stay in sync without
-# re-running the pipeline.
-if li_profile_url:
-    if st.session_state.resume_data is not None:
-        st.session_state.resume_data["linkedin_url"] = li_profile_url
-    for _opt in st.session_state.per_job_opt.values():
-        _opt["linkedin_url"] = li_profile_url
-    for _item in (st.session_state.top_optimized or []):
-        _item["optimized_resume"]["linkedin_url"] = li_profile_url
+auto_apply_enabled = bool(li_email and li_password) and not DEMO
 
 # ── Header ────────────────────────────────────────────────────────────────────
 st.markdown(
@@ -808,7 +856,13 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-if not has_ai:
+if DEMO:
+    st.info(
+        "**Demo mode.** Jobs are fictional samples, no job site is contacted and "
+        "auto-apply is off. Your upload is processed in memory. "
+        "Try the sample resume or upload your own.")
+
+if not has_ai and not DEMO:
     st.markdown(
         '<div class="warn-box">⚠️ <b>No API key set.</b> Running in <b>keyword-match mode</b> — '
         'jobs will still be fetched and matched, but AI-powered resume optimisation is disabled. '
@@ -827,6 +881,7 @@ tab_upload, tab_jobs, tab_resume, tab_apply, tab_report = st.tabs([
 # TAB 1 — Upload & Pipeline
 # ═══════════════════════════════════════════════════════════════════════════════
 with tab_upload:
+    _render_details_form()
     st.markdown("#### Upload your resume")
     uploaded = st.file_uploader(
         "Drag & drop (.pdf .jpg .jpeg .png .svg)",
@@ -836,239 +891,240 @@ with tab_upload:
     c1, c2 = st.columns(2)
     run_full     = c1.button("🚀 Find Jobs + Optimise Resume",
                              type="primary", disabled=not uploaded,
-                             use_container_width=True)
+                             width="stretch")
     run_analysis = c2.button("🔬 Analyse Resume Only",
-                             disabled=not uploaded, use_container_width=True)
+                             disabled=not uploaded, width="stretch")
 
-    if not uploaded:
+    run_sample = DEMO and st.button("📎 Try the sample resume (fictional)",
+                                    width="stretch")
+
+    if not uploaded and not run_sample and not st.session_state.resume_data:
         st.info("Upload a resume file above to get started.")
 
-    if (run_full or run_analysis) and uploaded:
-        with tempfile.NamedTemporaryFile(delete=False,
-                                         suffix=Path(uploaded.name).suffix) as tmp:
-            tmp.write(uploaded.read())
-            tmp_path = tmp.name
+    if run_sample or ((run_full or run_analysis) and uploaded):
+        if run_sample:
+            data, ext_, run_full = demo.SAMPLE_RESUME.read_bytes(), ".pdf", True
+        else:
+            data, ext_ = uploaded.getvalue(), Path(uploaded.name).suffix
 
-        try:
-            # ── Step 1: Parse ────────────────────────────────────────────────
-            with st.status("Parsing resume…", expanded=True) as s:
-                from src.resume_parser import ResumeParser
-                text = ResumeParser().parse(tmp_path)
-                if not text.strip():
-                    st.error("No text found. Try a clearer scan or PDF.")
-                    st.stop()
-                st.session_state.resume_text = text
-                s.update(label=f"Parsed ({len(text):,} chars)", state="complete")
+        # Results from a previous resume must not be shown or applied with.
+        st.session_state.update(resume_data=None, ranked_jobs=None, ranked_jobs_all=None,
+                                top_optimized=None, per_job_opt={}, apply_queue=[])
+        # ── Step 1: Parse ────────────────────────────────────────────────
+        with st.status("Parsing resume…", expanded=True) as s:
+            from src.resume_parser import ResumeParseError, ResumeParser
+            try:
+                text = ResumeParser().parse_bytes(data, ext_)
+            except ResumeParseError as e:
+                s.update(label="Could not read this file", state="error")
+                st.error(str(e))
+                st.stop()
+            if not text.strip():
+                st.error("No text found. Try a clearer scan or PDF.")
+                st.stop()
+            st.session_state.resume_text = text
+            s.update(label=f"Parsed ({len(text):,} chars)", state="complete")
 
-            # ── Step 2: Extract skills ───────────────────────────────────────
-            if has_ai:
-                with st.status(f"Extracting skills with AI…", expanded=True) as s:
-                    try:
-                        ext = _get_extractor(ai_provider, google_key, anthropic_key)
-                        rd  = ext.extract_from_resume(text)
-                    except Exception as e:
-                        st.warning(f"AI quota hit — switching to keyword mode. ({e})")
-                        rd = {}
+        # ── Step 2: Extract skills ───────────────────────────────────────
+        if has_ai:
+            with st.status("Extracting skills with AI…", expanded=True) as s:
+                try:
+                    ext = _get_extractor(ai_provider, google_key, anthropic_key)
+                    rd  = ext.extract_from_resume(text)
+                except Exception as e:
+                    st.warning(f"AI extraction failed — switching to keyword mode. ({e})")
+                    rd = {}
 
-                    # Empty dict = AI returned nothing parseable. Fall back so
-                    # the rest of the pipeline doesn't run on zero skills.
-                    skill_count = len(rd.get("technical_skills", []) or []) \
-                                + len(rd.get("tools", []) or []) \
-                                + len(rd.get("frameworks", []) or [])
-                    if skill_count == 0:
-                        st.warning(
-                            "AI extraction returned no skills (likely a truncated "
-                            "JSON response). Falling back to keyword extraction."
-                        )
-                        from src.fallback_extractor import extract_resume
-                        rd = extract_resume(text)
-                        st.session_state.ai_used = False
-                        s.update(label="Keyword extraction (AI fallback)", state="complete")
-                    else:
-                        st.session_state.ai_used = True
-                        s.update(label=f"AI extracted {skill_count} skills",
-                                 state="complete")
-            else:
-                with st.status("Extracting skills (keyword mode)…", expanded=True) as s:
+                # Empty dict = AI returned nothing parseable. Fall back so
+                # the rest of the pipeline doesn't run on zero skills.
+                skill_count = len(rd.get("technical_skills", []) or []) \
+                            + len(rd.get("tools", []) or []) \
+                            + len(rd.get("frameworks", []) or [])
+                if skill_count == 0:
+                    st.warning(
+                        "AI extraction returned no skills (likely a truncated "
+                        "JSON response). Falling back to keyword extraction."
+                    )
                     from src.fallback_extractor import extract_resume
                     rd = extract_resume(text)
                     st.session_state.ai_used = False
-                    s.update(label="Keyword extraction complete", state="complete")
-
-            st.session_state.resume_data = _normalize_resume(rd)
-            rd = st.session_state.resume_data
-
-            # ── ATS audit (always runs after extraction) ─────────────────────
-            with st.status("Running ATS audit…", expanded=True) as s:
-                ats = _ats_audit(text, rd, has_ai,
-                                 ai_provider, google_key, anthropic_key)
-                st.session_state["ats_audit"] = ats
-                s.update(label=f"ATS score: {ats['score']}/100", state="complete")
-
-            if run_analysis:
-                st.success("Resume analysed. Review the ATS audit below.")
-
-            if run_full:
-                # ── Step 3: LinkedIn ─────────────────────────────────────────
-                skills = (rd.get("technical_skills",[]) + rd.get("tools",[])
-                          + rd.get("frameworks",[]))
-
-                # Build search keywords: job title first, then top skills
-                if job_title.strip():
-                    search_keywords = [job_title.strip()] + skills[:5]
-                    search_label    = f'"{job_title.strip()}"'
+                    s.update(label="Keyword extraction (AI fallback)", state="complete")
                 else:
-                    search_keywords = skills[:10]
-                    search_label    = "resume skills"
+                    st.session_state.ai_used = True
+                    s.update(label=f"AI extracted {skill_count} skills",
+                             state="complete")
+        else:
+            with st.status("Extracting skills (keyword mode)…", expanded=True) as s:
+                from src.fallback_extractor import extract_resume
+                rd = extract_resume(text)
+                st.session_state.ai_used = False
+                s.update(label="Keyword extraction complete", state="complete")
 
-                # Refuse to search with an empty query — LinkedIn will happily
-                # return a pile of unrelated jobs otherwise.
-                if not any(k.strip() for k in search_keywords):
-                    st.error(
-                        "No search terms available — the resume extractor returned no "
-                        "skills and no **Job Title** was entered. Add a job title in "
-                        "the sidebar and click **Find Jobs** again."
-                    )
-                    st.stop()
+        st.session_state.resume_data = _normalize_resume(rd)
+        rd = st.session_state.resume_data
 
-                src_label = (" + ".join(job_sources) if job_sources
-                              else "LinkedIn")
-                with st.status(
-                    f"Searching {src_label} for {search_label} in {location}…",
-                    expanded=True
-                ) as s:
+        # ── ATS audit (always runs after extraction) ─────────────────────
+        with st.status("Running ATS audit…", expanded=True) as s:
+            ats = _ats_audit(text, rd, has_ai,
+                             ai_provider, google_key, anthropic_key)
+            st.session_state["ats_audit"] = ats
+            s.update(label=f"ATS score: {ats['score']}/100", state="complete")
+
+        if run_analysis:
+            st.success("Resume analysed. Review the ATS audit below.")
+
+        if run_full:
+            # ── Step 3: LinkedIn ─────────────────────────────────────────
+            skills = (rd.get("technical_skills",[]) + rd.get("tools",[])
+                      + rd.get("frameworks",[]))
+
+            # Build search keywords: job title first, then top skills
+            if job_title.strip():
+                search_keywords = [job_title.strip()] + skills[:5]
+                search_label    = f'"{job_title.strip()}"'
+            else:
+                search_keywords = skills[:10]
+                search_label    = "resume skills"
+
+            # Refuse to search with an empty query — LinkedIn will happily
+            # return a pile of unrelated jobs otherwise.
+            if not DEMO and not any(k.strip() for k in search_keywords):
+                st.error(
+                    "No search terms available — the resume extractor returned no "
+                    "skills and no **Job Title** was entered. Add a job title in "
+                    "the sidebar and click **Find Jobs** again."
+                )
+                st.stop()
+
+            src_label = ("sample postings" if DEMO
+                         else " + ".join(job_sources) or "LinkedIn")
+            with st.status(
+                f"Searching {src_label} for {search_label}…",
+                expanded=True
+            ) as s:
+                if DEMO:
+                    jobs = demo.sample_jobs(job_title, int(days_filter))
+                else:
                     from src.pipeline import fetch_jobs as _fetch_jobs
                     jobs = _fetch_jobs(
-                        job_title=job_title.strip() or " ".join(search_keywords),
+                        job_title=job_title,
                         location=location,
                         num_jobs=num_jobs,
                         days=int(days_filter),
                         fallback_keywords=search_keywords,
                         sources=job_sources or ["LinkedIn"],
                     )
-                    st.session_state.jobs = jobs
-                    by_src = {}
-                    for j in jobs:
-                        by_src[j.get("source","?")] = by_src.get(j.get("source","?"), 0) + 1
-                    breakdown = "  ·  ".join(f"{src}: {n}" for src, n in by_src.items())
-                    s.update(label=f"Found {len(jobs)} jobs  ·  {breakdown}",
-                             state="complete")
+                st.session_state.jobs = jobs
+                by_src = {}
+                for j in jobs:
+                    by_src[j.get("source","?")] = by_src.get(j.get("source","?"), 0) + 1
+                breakdown = "  ·  ".join(f"{src}: {n}" for src, n in by_src.items())
+                s.update(label=f"Found {len(jobs)} jobs  ·  {breakdown}",
+                         state="complete")
 
-                if not jobs:
-                    sources_str = ", ".join(job_sources or ["LinkedIn"])
-                    st.warning(
-                        f"No jobs returned from any selected portal "
-                        f"({sources_str}). Common causes:\n\n"
-                        f"• **Indeed / Glassdoor** block direct scraping with "
-                        f"Cloudflare — they return 403. Try LinkedIn + Instahyre.\n"
-                        f"• **Rate limiting** — wait a few minutes and retry.\n"
-                        f"• **Title too narrow** — broaden the Job Title.\n"
-                        f"• **Location** — try a wider region (e.g. 'United States')."
-                    )
-                    st.stop()
+            if not jobs and DEMO:
+                st.warning("No sample posting matches that title and date range. "
+                           "Clear the Job Title or widen “Posted Within”.")
+                st.stop()
 
-                # ── Step 4: Score ────────────────────────────────────────────
-                with st.status("Scoring job matches…", expanded=True) as s:
-                    ranked, prog = [], st.progress(0)
-                    jobs_with_desc = [j for j in jobs if j.get("description")]
+            if not jobs:
+                sources_str = ", ".join(job_sources or ["LinkedIn"])
+                st.warning(
+                    f"No jobs returned from any selected portal "
+                    f"({sources_str}). Common causes:\n\n"
+                    f"• **Indeed / Glassdoor** block direct scraping with "
+                    f"Cloudflare — they return 403. Try LinkedIn + Instahyre.\n"
+                    f"• **Rate limiting** — wait a few minutes and retry.\n"
+                    f"• **Title too narrow** — broaden the Job Title.\n"
+                    f"• **Location** — try a wider region (e.g. 'United States')."
+                )
+                st.stop()
 
-                    for i, job in enumerate(jobs_with_desc):
-                        if has_ai and st.session_state.ai_used:
-                            try:
-                                ext   = _get_extractor(ai_provider, google_key, anthropic_key)
-                                reqs  = ext.extract_from_job(job["description"],
-                                                             job.get("title",""))
-                                analy = ext.calculate_match_score(rd, reqs)
-                            except Exception:
-                                from src.fallback_extractor import extract_job, score_match
-                                reqs  = extract_job(job["description"], job.get("title",""))
-                                analy = score_match(rd, reqs)
-                        else:
+            # ── Step 4: Score ────────────────────────────────────────────
+            with st.status("Scoring job matches…", expanded=True) as s:
+                ranked, prog = [], st.progress(0)
+                jobs_with_desc = [j for j in jobs if j.get("description")]
+
+                for i, job in enumerate(jobs_with_desc):
+                    if has_ai and st.session_state.ai_used:
+                        try:
+                            ext   = _get_extractor(ai_provider, google_key, anthropic_key)
+                            reqs  = ext.extract_from_job(job["description"],
+                                                         job.get("title",""))
+                            analy = ext.calculate_match_score(rd, reqs)
+                        except Exception:
                             from src.fallback_extractor import extract_job, score_match
                             reqs  = extract_job(job["description"], job.get("title",""))
                             analy = score_match(rd, reqs)
-
-                        ranked.append({"job": job, "job_requirements": reqs,
-                                       "match_analysis": analy,
-                                       "match_score": analy.get("score", 0),
-                                       "is_fallback": analy.get("_fallback", False)})
-                        prog.progress((i+1) / max(len(jobs_with_desc), 1))
-
-                    ranked.sort(
-                        key=lambda x: (
-                            x["job"].get("posted_date") or datetime.min,
-                            x.get("match_score", 0),
-                        ), reverse=True)
-
-                    # ── Apply minimum skill-match filter ──────────────────────
-                    before_filter = len(ranked)
-                    above = [r for r in ranked if r["match_score"] >= min_match_pct]
-                    filtered_out = before_filter - len(above)
-
-                    # Save BOTH lists so the UI can offer a "show all" toggle
-                    st.session_state.ranked_jobs_all = ranked
-                    st.session_state.ranked_jobs     = above
-
-                    if not above and ranked:
-                        # All jobs filtered out — keep the full list visible so
-                        # the user can see what came back and lower the slider.
-                        best = max(r["match_score"] for r in ranked)
-                        st.session_state.ranked_jobs = ranked
-                        s.update(
-                            label=(f"Found {before_filter} jobs but ALL are below "
-                                    f"your {min_match_pct}% threshold (best match: "
-                                    f"{best:.0f}%). Showing them anyway — lower the "
-                                    f"slider in the sidebar to filter."),
-                            state="complete")
                     else:
-                        label = (f"Showing {len(above)} jobs ≥{min_match_pct}% match"
-                                 + (f"  ·  {filtered_out} below threshold hidden"
-                                    if filtered_out else ""))
-                        s.update(label=label, state="complete")
+                        from src.fallback_extractor import extract_job, score_match
+                        reqs  = extract_job(job["description"], job.get("title",""))
+                        analy = score_match(rd, reqs)
 
-                # ── Step 5: Bulk optimise top N (AI only) ────────────────────
-                if has_ai and st.session_state.ai_used:
-                    with st.status(f"Optimising resumes for top {optimize_top} jobs…",
-                                   expanded=True) as s:
-                        try:
-                            opt = _get_optimizer(ai_provider, google_key, anthropic_key)
-                            top = opt.bulk_optimize(rd, ranked, top_n=optimize_top)
-                            # ATSOptimizer drops fields outside its schema — re-attach the
-                            # LinkedIn URL so the first-run PDFs carry it.
-                            if li_profile_url:
-                                for item in top:
-                                    item["optimized_resume"]["linkedin_url"] = li_profile_url
-                            st.session_state.top_optimized = top
+                    ranked.append({"job": job, "job_requirements": reqs,
+                                   "match_analysis": analy,
+                                   "match_score": analy.get("score", 0),
+                                   "is_fallback": analy.get("_fallback", False)})
+                    prog.progress((i+1) / max(len(jobs_with_desc), 1))
 
-                            from src.resume_generator import ResumeGenerator
-                            gen = ResumeGenerator()
-                            pdf_paths = {}
-                            for item in top:
-                                jid = item["job"].get("job_id","") or item["job"].get("title","")
-                                with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tp:
-                                    gen.generate_pdf(item["optimized_resume"], tp.name)
-                                    pdf_paths[jid] = tp.name
-                            st.session_state.opt_pdf_paths = pdf_paths
-                            s.update(label=f"Optimised {len(top)} resumes", state="complete")
-                        except Exception as e:
-                            st.warning(f"AI optimisation skipped (quota): {e}")
-                            s.update(label="Optimisation skipped — use per-job button below",
-                                     state="error")
+                ranked.sort(
+                    key=lambda x: (
+                        x["job"].get("posted_date") or datetime.min,
+                        x.get("match_score", 0),
+                    ), reverse=True)
+
+                # ── Apply minimum skill-match filter ──────────────────────
+                before_filter = len(ranked)
+                above = [r for r in ranked if r["match_score"] >= min_match_pct]
+                filtered_out = before_filter - len(above)
+
+                # Save BOTH lists so the UI can offer a "show all" toggle
+                st.session_state.ranked_jobs_all = ranked
+                st.session_state.ranked_jobs     = above
+
+                if not above and ranked:
+                    # All jobs filtered out — keep the full list visible so
+                    # the user can see what came back and lower the slider.
+                    best = max(r["match_score"] for r in ranked)
+                    st.session_state.ranked_jobs = ranked
+                    s.update(
+                        label=(f"Found {before_filter} jobs but ALL are below "
+                                f"your {min_match_pct}% threshold (best match: "
+                                f"{best:.0f}%). Showing them anyway — lower the "
+                                f"slider in the sidebar to filter."),
+                        state="complete")
                 else:
-                    st.info(
-                        "AI optimisation not available. Use the **Optimize for this job** "
-                        "button on any job card in the **Job Matches** tab."
-                    )
+                    label = (f"Showing {len(above)} jobs ≥{min_match_pct}% match"
+                             + (f"  ·  {filtered_out} below threshold hidden"
+                                if filtered_out else ""))
+                    s.update(label=label, state="complete")
 
+            # ── Step 5: Bulk optimise top N (AI only) ────────────────────
+            if has_ai and st.session_state.ai_used:
+                with st.status(f"Optimising resumes for top {optimize_top} jobs…",
+                               expanded=True) as s:
+                    try:
+                        opt = _get_optimizer(ai_provider, google_key, anthropic_key)
+                        top = opt.bulk_optimize(rd, ranked, top_n=optimize_top)
+                        st.session_state.top_optimized = top
+
+                        s.update(label=f"Optimised {len(top)} resumes", state="complete")
+                    except Exception as e:
+                        st.warning(f"AI optimisation skipped (quota): {e}")
+                        s.update(label="Optimisation skipped — use per-job button below",
+                                 state="error")
+            else:
+                st.info(
+                    "AI optimisation not available. Use the **Optimize for this job** "
+                    "button on any job card in the **Job Matches** tab."
+                )
+
+        if run_full:
             st.success("Done! Check the **Job Matches** tab.")
-
-        finally:
-            import os as _os
-            _os.unlink(tmp_path)
 
     # ── Resume snapshot ───────────────────────────────────────────────────────
     if st.session_state.resume_data:
-        rd  = st.session_state.resume_data
+        rd  = _details().apply_to(st.session_state.resume_data)
         ats = st.session_state.get("ats_audit") or {}
         st.divider()
         st.markdown("#### Parsed Resume"
@@ -1224,7 +1280,7 @@ with tab_jobs:
             analysis = r["match_analysis"]
             score    = r["match_score"]
             fb       = r.get("is_fallback", False)
-            jid      = job.get("job_id","") or job.get("title","") or str(idx)
+            jid      = job_key(job)
             jurl     = job.get("url","")
 
             title    = job.get("title")   or "Unknown Position"
@@ -1253,7 +1309,7 @@ with tab_jobs:
                 # Row 1: title + source + score badge
                 h_col, b_col = st.columns([5, 1])
                 with h_col:
-                    st.markdown(f"### {title} {source_badge}",
+                    st.markdown(f"### {html.escape(title)} {source_badge}",
                                 unsafe_allow_html=True)
                 with b_col:
                     st.markdown(score_badge(score, fb), unsafe_allow_html=True)
@@ -1269,25 +1325,25 @@ with tab_jobs:
                 ba, bb, bc = st.columns([2, 2, 1])
 
                 if jurl:
-                    ba.link_button("🔗 Apply Now on LinkedIn", jurl,
-                                   use_container_width=True)
+                    ba.link_button(f"🔗 Apply Now on {source}", jurl,
+                                   width="stretch")
                 else:
-                    ba.button("🔗 Apply Now", disabled=True,
-                              key=f"apply_dis_{jid}", use_container_width=True)
+                    ba.button("Sample posting" if DEMO else "🔗 Apply Now", disabled=True,
+                              key=f"apply_dis_{jid}", width="stretch")
 
                 opt_clicked = bb.button(
                     "🎯 Upgrade CV with these Job Skills",
                     key=f"opt_{jid}",
-                    use_container_width=True,
+                    width="stretch",
                     disabled=not has_ai,
                     help="Requires a Gemini or Anthropic API key" if not has_ai else "",
                 )
 
-                in_queue = any(j.get("job_id") == jid
+                in_queue = any(job_key(j) == jid
                                for j in st.session_state.apply_queue)
-                if bc.button("➕ Queue" if not in_queue else "✅ Queued",
+                if not DEMO and bc.button("➕ Queue" if not in_queue else "✅ Queued",
                              key=f"q_{jid}", disabled=in_queue,
-                             use_container_width=True):
+                             width="stretch"):
                     st.session_state.apply_queue.append(job)
                     st.rerun()
 
@@ -1307,7 +1363,7 @@ with tab_jobs:
                         if matched:
                             st.markdown(
                                 " ".join(
-                                    f'<span class="badge badge-green">{s}</span>'
+                                    f'<span class="badge badge-green">{html.escape(s)}</span>'
                                     for s in matched),
                                 unsafe_allow_html=True)
                         else:
@@ -1318,7 +1374,7 @@ with tab_jobs:
                         if missing:
                             st.markdown(
                                 " ".join(
-                                    f'<span class="badge badge-red">{s}</span>'
+                                    f'<span class="badge badge-red">{html.escape(s)}</span>'
                                     for s in missing),
                                 unsafe_allow_html=True)
                         else:
@@ -1333,8 +1389,6 @@ with tab_jobs:
                             opt = _get_optimizer(ai_provider, google_key, anthropic_key)
                             result = opt.optimize_resume(
                                 rd, r["job_requirements"], r["match_analysis"])
-                            if li_profile_url:
-                                result["linkedin_url"] = li_profile_url
                             st.session_state.per_job_opt[jid] = result
                             st.success("Optimised! Expand the section below to download.")
                         except Exception as e:
@@ -1353,7 +1407,7 @@ with tab_jobs:
                             jurl, key_prefix=f"pj_{jid}")
 
         # ── Bulk add to queue ─────────────────────────────────────────────────
-        if filtered:
+        if filtered and not DEMO:
             st.divider()
             selections = []
             with st.expander("Select multiple jobs for Auto Apply"):
@@ -1361,15 +1415,16 @@ with tab_jobs:
                     job = r["job"]
                     label = (f"{job.get('title','?')} @ {job.get('company','?')} "
                              f"— {r['match_score']:.0f}%")
-                    if st.checkbox(label, key=f"chk_{job.get('job_id',job.get('title',''))}"):
+                    if st.checkbox(label, key=f"chk_{job_key(job)}"):
                         selections.append(job)
             if st.button("Add Selected to Apply Queue", type="primary",
                          disabled=not selections):
-                existing = {j.get("job_id") for j in st.session_state.apply_queue}
-                new = [j for j in selections if j.get("job_id") not in existing]
+                existing = {job_key(j) for j in st.session_state.apply_queue}
+                new = [j for j in selections if job_key(j) not in existing]
                 st.session_state.apply_queue.extend(new)
                 st.success(f"Added {len(new)} jobs → go to **Auto Apply** tab.")
 
+        if filtered:
             # Export
             export = [{"rank":i+1,"title":r["job"].get("title"),
                        "company":r["job"].get("company"),
@@ -1421,20 +1476,32 @@ with tab_resume:
 # ═══════════════════════════════════════════════════════════════════════════════
 with tab_apply:
     st.markdown("### 🚀 Auto Apply")
-    st.caption("Scholar-Bot fills every Easy Apply form and pauses for your review before submitting.")
 
-    if not auto_apply_enabled:
+    if DEMO:
+        st.info(
+            "**Auto-apply is off in this demo.** It drives a real browser on a real "
+            "LinkedIn account, so it only runs on your own computer. There it fills "
+            "each Easy Apply form from your details, stops at any question they don't "
+            "answer, and submits only after you press Approve.")
+    elif not auto_apply_enabled and not st.session_state.apply_board:
         st.info(
             "**Auto-Apply is optional and currently disabled.**\n\n"
             "This feature drives a real Chrome browser, signs in to LinkedIn with your "
-            "email + password, and submits Easy Apply forms on your behalf. To enable it, "
+            "email + password, and submits Easy Apply forms you approve. To enable it, "
             "open **🤖 Enable Auto-Apply (optional)** in the sidebar and fill in your "
             "LinkedIn credentials.\n\n"
             "Everything else in Scholar-Bot — job search, match scoring, resume "
             "optimisation, PDF/Markdown downloads — works without logging in."
         )
     else:
+        st.caption(
+            "Scholar-Bot fills each Easy Apply form from your resume and details, hands "
+            "back any form with a question it can't answer, and submits only after you "
+            "press Approve.")
         queue = st.session_state.apply_queue
+        board = st.session_state.apply_board
+        running = bool(board and board.running)
+
         if not queue:
             st.info("No jobs queued. Use the **➕ Queue** button on job cards in **Job Matches**.")
         else:
@@ -1443,7 +1510,7 @@ with tab_apply:
             for j in queue:
                 c1, c2 = st.columns([5,1])
                 c1.markdown(f"• **{j.get('title')}** @ {j.get('company')} — {j.get('location','')}")
-                if c2.button("Remove", key=f"rm_{j.get('job_id',j.get('title',''))}"):
+                if c2.button("Remove", key=f"rm_{job_key(j)}", disabled=running):
                     to_remove.append(j)
             for j in to_remove:
                 st.session_state.apply_queue.remove(j)
@@ -1451,82 +1518,35 @@ with tab_apply:
                 st.rerun()
 
             st.divider()
-            rd       = st.session_state.resume_data
-            opt_pdfs = st.session_state.opt_pdf_paths
-
-            def _pick_pdf(job):
-                jid = job.get("job_id","")
-                return (opt_pdfs.get(jid) or next(iter(opt_pdfs.values()), "")) if opt_pdfs else ""
-
-            can_start = (rd and not st.session_state.apply_thread_running)
-
+            can_start = bool(st.session_state.resume_data) and auto_apply_enabled and not running
             if st.button("▶ Start Auto Apply", type="primary", disabled=not can_start):
-                from src.auto_apply import AutoApply, ApplicationStatus
+                from src.auto_apply import AutoApply
+                from src.resume_generator import ResumeGenerator
 
-                status_map, screenshot_map = {}, {}
+                details = _details()
+                rd = details.apply_to(st.session_state.resume_data)
+                optimised = {job_key(i["job"]): i["optimized_resume"]
+                             for i in st.session_state.top_optimized or []}
+                optimised.update(st.session_state.per_job_opt)
+                pdfs = {}
+                for j in queue:
+                    if job_key(j) in optimised:
+                        merged = _merge_optimized_with_original(
+                            optimised[job_key(j)], st.session_state.resume_data)
+                        pdfs[job_key(j)] = ResumeGenerator().pdf_bytes(
+                            _normalize_resume(details.apply_to(merged)))
 
-                def on_status(job_id, status, screenshot):
-                    status_map[job_id] = status
-                    if screenshot:
-                        screenshot_map[job_id] = screenshot
-                    st.session_state.apply_status_map     = dict(status_map)
-                    st.session_state.apply_screenshot_map = dict(screenshot_map)
+                board = ApprovalBoard(list(queue))
+                bot = AutoApply(email=li_email, password=li_password, resume_data=rd,
+                                details=details, board=board, headless=headless)
+                st.session_state.apply_board = board
+                apply_panel.start_run(bot, list(queue), pdfs)
+                st.rerun()
 
-                applier = AutoApply(
-                    email=li_email, password=li_password,
-                    resume_data=rd, resume_pdf_path=_pick_pdf(queue[0]),
-                    headless=headless, on_status=on_status)
-                st.session_state.applier = applier
-
-                def _run():
-                    st.session_state.apply_thread_running = True
-                    st.session_state.apply_results = applier.apply_to_jobs(queue)
-                    st.session_state.apply_thread_running = False
-
-                threading.Thread(target=_run, daemon=True).start()
-                st.info("Auto-apply started. Review status below.")
-
-            if st.session_state.apply_thread_running or st.session_state.apply_results:
-                st.divider()
-                st.markdown("#### Application Status")
-                status_map     = st.session_state.apply_status_map
-                screenshot_map = st.session_state.apply_screenshot_map
-                applier        = st.session_state.applier
-
-                for job in queue:
-                    jid    = job.get("job_id","")
-                    status = status_map.get(jid, "pending")
-                    colour = {"done":"#155724","failed":"#721c24",
-                              "waiting_approval":"#856404"}.get(status,"#004085")
-                    st.markdown(
-                        f'<b style="color:{colour}">{job.get("title")} @ {job.get("company")}</b>'
-                        f' — <code>{status.replace("_"," ").upper()}</code>',
-                        unsafe_allow_html=True)
-
-                    if status == "waiting_approval" and applier:
-                        if jid in screenshot_map:
-                            img_bytes = base64.b64decode(screenshot_map[jid])
-                            st.image(img_bytes, caption="Application preview",
-                                     use_container_width=True)
-                        st.markdown("**Review the form, then click Submit or Skip.**")
-                        b1, b2 = st.columns(2)
-                        if b1.button("✅ Submit Application", key=f"sub_{jid}", type="primary"):
-                            applier.signal_submit(approve=True)
-                            st.success("Submitted!")
-                        if b2.button("⏭ Skip", key=f"skip_{jid}"):
-                            applier.signal_submit(approve=False)
-
-                if st.session_state.apply_results:
-                    st.divider()
-                    st.markdown("#### Results")
-                    for r in st.session_state.apply_results:
-                        icon = {"done":"✅","failed":"❌","skipped":"⏭"}.get(r.get("status",""),"•")
-                        st.markdown(f"{icon} **{r.get('title')} @ {r.get('company')}** — "
-                                    f"{r.get('status','').upper()}"
-                                    + (f" _{r.get('error','')}_" if r.get("error") else ""))
-
-                if st.session_state.apply_thread_running:
-                    st.info("Applying… refresh to see updates.")
+        if st.session_state.apply_board:
+            st.divider()
+            st.markdown("#### Application Status")
+            apply_panel.render_board(st.session_state.apply_board)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1558,7 +1578,7 @@ with tab_report:
                      "Apply":r["job"].get("url","")}
                     for i,r in enumerate(ranked,1)]
             df = pd.DataFrame(rows)
-            st.dataframe(df, use_container_width=True, hide_index=True)
+            st.dataframe(df, width="stretch", hide_index=True)
             st.download_button("Download CSV", df.to_csv(index=False),
                                "scholar_bot_report.csv", "text/csv")
         except Exception as e:

@@ -137,5 +137,6 @@ def _parse_json(text: str) -> dict[str, Any]:
     try:
         return json.loads(text)
     except json.JSONDecodeError as e:
-        logger.error(f"JSON parse error: {e} — preview: {text[:300]}")
+        # No preview of the reply: it repeats resume text, including contact details.
+        logger.error(f"JSON parse error at position {e.pos} of {len(text)} characters")
         return {}

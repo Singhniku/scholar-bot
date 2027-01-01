@@ -1,8 +1,6 @@
 """Instahyre public-jobs scraper (India-focused tech jobs)."""
 from __future__ import annotations
-import json
 import logging
-import re
 from typing import Any
 from urllib.parse import urlencode
 

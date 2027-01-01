@@ -17,3 +17,15 @@ uploads/
 # OS
 .DS_Store
 Thumbs.db
+
+# Anything the app or tools could generate with personal data in it
+.streamlit/secrets.toml
+resume_*.pdf
+resume_*.md
+scholar_bot_*.json
+scholar_bot_*.csv
+*.log
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
